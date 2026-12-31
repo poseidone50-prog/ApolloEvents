@@ -194,7 +194,8 @@ export const base44 = {
     Purchase: makeFirestoreDB("purchases"),
     Contract: makeFirestoreDB("contracts"),
     Customer: makeFirestoreDB("customers"),
-    Document: makeFirestoreDB("documents")
+    Document: makeFirestoreDB("documents"),
+    Return: makeFirestoreDB("returns")
   },
   integrations: {
     Core: {

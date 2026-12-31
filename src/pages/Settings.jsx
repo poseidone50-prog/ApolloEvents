@@ -12,17 +12,18 @@ export default function Settings() {
   const handleExport = async () => {
     try {
       setIsExporting(true);
-      const [articles, sales, suppliers, purchases, contracts, documents] = await Promise.all([
+      const [articles, sales, suppliers, purchases, contracts, documents, returns] = await Promise.all([
         base44.entities.Article.list("-created_date", 10000),
         base44.entities.Sale.list("-created_date", 10000),
         base44.entities.Supplier.list("-created_date", 10000),
         base44.entities.Purchase.list("-created_date", 10000),
         base44.entities.Contract.list("-created_date", 10000),
-        base44.entities.Document.list("-created_date", 10000)
+        base44.entities.Document.list("-created_date", 10000),
+        base44.entities.Return.list("-created_date", 10000)
       ]);
 
       const backup = {
-        version: "1.0",
+        version: "1.1",
         date: new Date().toISOString(),
         data: {
           articles,
@@ -30,7 +31,8 @@ export default function Settings() {
           suppliers,
           purchases,
           contracts,
-          documents
+          documents,
+          returns
         }
       };
 
@@ -100,7 +102,8 @@ export default function Settings() {
         restoreEntity("Supplier", backup.data.suppliers),
         restoreEntity("Purchase", backup.data.purchases),
         restoreEntity("Contract", backup.data.contracts),
-        restoreEntity("Document", backup.data.documents)
+        restoreEntity("Document", backup.data.documents),
+        restoreEntity("Return", backup.data.returns)
       ]);
 
       toast.success("Ripristino completato con successo!");

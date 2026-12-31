@@ -125,6 +125,76 @@ function SaleCard({ sale, onDelete, onEdit, onPrint }) {
   );
 }
 
+function ReturnCard({ ret, onDelete, onPrint }) {
+  const [open, setOpen] = useState(false);
+  const totalPieces = (ret.items || []).reduce((s, i) => s + (Number(i.quantity) || 0), 0);
+  const totalNec = Number(ret.nec_total ?? (ret.items || []).reduce((s, i) => s + ((Number(i.nec_kg) || 0) * (Number(i.quantity) || 0)), 0));
+  return (
+    <div className="bg-card rounded-xl border border-orange-300/70 dark:border-orange-700/60 shadow-sm overflow-hidden">
+      <button onClick={() => setOpen(!open)} className="w-full p-4 text-left">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-semibold text-foreground">
+              Storno #{ret.return_number || "—"}
+              {ret.reason ? <span className="text-xs font-normal text-orange-700 dark:text-orange-400 ml-2">· {ret.reason}</span> : null}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {safeFormatDate(ret.returned_at || ret.created_date, "dd/MM/yyyy HH:mm")} · +{totalPieces} pz · +{totalNec.toFixed(3)} kg NEC
+              {ret.reference ? ` · Rif: ${ret.reference}` : ""}
+            </p>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="font-bold text-orange-700 dark:text-orange-400">€{(Number(ret.total) || 0).toFixed(2)}</span>
+            {open ? <ChevronUp className="w-4 h-4 text-muted-foreground" /> : <ChevronDown className="w-4 h-4 text-muted-foreground" />}
+          </div>
+        </div>
+      </button>
+      {open && (
+        <div className="border-t border-border px-4 py-3 space-y-2">
+          {ret.reference && (
+            <p className="text-xs text-muted-foreground"><span className="font-semibold">Riferimento:</span> {ret.reference}</p>
+          )}
+          {(ret.items || []).map((item, idx) => (
+            <div key={idx} className="flex items-center justify-between text-sm">
+              <div>
+                <p className="font-medium">{item.description}</p>
+                <p className="text-xs text-muted-foreground">
+                  {item.category ? `${item.category} · ` : ""}
+                  {item.barcode ? `${item.barcode} · ` : ""}
+                  +{item.quantity}x €{(Number(item.unit_price) || 0).toFixed(2)}
+                  {(Number(item.nec_kg) || 0) > 0 ? ` · +${((Number(item.nec_kg) || 0) * (Number(item.quantity) || 0)).toFixed(3)} kg NEC` : ""}
+                </p>
+              </div>
+              <span className="font-semibold">€{(Number(item.total) || 0).toFixed(2)}</span>
+            </div>
+          ))}
+          {ret.notes && <p className="text-xs text-muted-foreground border-t border-border pt-2">{ret.notes}</p>}
+          <div className="border-t border-border pt-2 flex justify-between text-xs text-muted-foreground">
+            <span>Ricaricato in magazzino</span>
+            <span className="font-semibold text-emerald-600">+{totalPieces} pz · +{totalNec.toFixed(3)} kg NEC</span>
+          </div>
+          <div className="flex justify-between font-bold">
+            <span>Totale Stornato</span>
+            <span>€{(Number(ret.total) || 0).toFixed(2)}</span>
+          </div>
+          <div className="flex gap-2 pt-2 border-t border-border flex-wrap">
+            {onPrint && (
+              <Button variant="outline" size="sm" className="flex-1 bg-secondary/10 hover:bg-secondary/20 border-secondary/30 font-semibold" onClick={() => onPrint(ret)}>
+                <Printer className="w-3 h-3 mr-1" /> Visualizza &amp; Stampa
+              </Button>
+            )}
+            {onDelete && (
+              <Button variant="destructive" size="sm" className="flex-1" onClick={() => onDelete(ret)}>
+                <Trash2 className="w-3 h-3 mr-1" /> Elimina Storno
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PurchaseCard({ purchase, onDelete, onEdit, onPrint }) {
   const [open, setOpen] = useState(false);
   return (
@@ -269,6 +339,7 @@ function DdtCard({ ddt, onDelete, onEdit, onEmitInvoice, onEmitReceipt, onPrint 
 
 export default function History() {
   const [sales, setSales] = useState([]);
+  const [returns, setReturns] = useState([]);
   const [purchases, setPurchases] = useState([]);
   const [allArticles, setAllArticles] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
@@ -345,8 +416,9 @@ export default function History() {
 
   const loadData = async () => {
     setLoading(true);
-    const [s, p, arts, sups, custs, conts, docs, invs] = await Promise.all([
+    const [s, rets, p, arts, sups, custs, conts, docs, invs] = await Promise.all([
       base44.entities.Sale.filter({ status: "closed" }, "-created_date", 5000),
+      base44.entities.Return.list("-created_date", 5000),
       base44.entities.Purchase.list("-created_date", 5000),
       base44.entities.Article.list("-updated_date", 5000),
       base44.entities.Supplier.list("-created_date", 5000),
@@ -355,7 +427,7 @@ export default function History() {
       base44.entities.Document.filter({ type: "ddt" }, "-created_date", 5000),
       base44.entities.Document.filter({ type: "fattura" }, "-created_date", 5000),
     ]);
-    setSales(s); setPurchases(p); setAllArticles(arts); setSuppliers(sups);
+    setSales(s); setReturns(rets); setPurchases(p); setAllArticles(arts); setSuppliers(sups);
     setCustomers(custs); setContracts(conts); setDdts(docs); setInvoices(invs);
     setLoading(false);
   };
@@ -500,6 +572,21 @@ export default function History() {
     loadData();
   };
 
+  const handleDeleteReturn = async (ret) => {
+    if (!window.confirm(`Eliminare lo storno #${ret.return_number || "—"}? Le quantità ricaricate verranno scalate di nuovo dal magazzino (e dal NEC).`)) return;
+    for (const item of (ret.items || [])) {
+      const art = allArticles.find(a => a.id === item.article_id || (item.barcode && a.barcode === item.barcode));
+      if (art) {
+        await base44.entities.Article.update(art.id, {
+          quantity: Math.max(0, (Number(art.quantity) || 0) - (Number(item.quantity) || 0)),
+        });
+      }
+    }
+    await base44.entities.Return.delete(ret.id);
+    toast.success("Storno eliminato e giacenze/NEC aggiornati");
+    loadData();
+  };
+
   const handleDeleteContract = async (contract) => {
     if (!window.confirm("Eliminare questo contratto?")) return;
     await base44.entities.Contract.delete(contract.id);
@@ -540,12 +627,13 @@ export default function History() {
     </div>
   );
 
-  // ── ANTEPRIMA STAMPA DA STORICO (DDT / FATTURA ACQUISTO / RICEVUTA VENDITA) ──
+  // ── ANTEPRIMA STAMPA DA STORICO (DDT / FATTURA ACQUISTO / RICEVUTA VENDITA / STORNO) ──
   if (printingDoc) {
     const { kind, data } = printingDoc;
     const isDDT = kind === "ddt";
     const isPurchase = kind === "purchase";
     const isSale = kind === "sale";
+    const isReturn = kind === "return";
     const supplierObj = isPurchase ? suppliers.find(s => s.id === data.supplier_id) : null;
     const cust = data.customer || {};
     const docItems = data.items || [];
@@ -557,18 +645,20 @@ export default function History() {
           <Button variant="outline" onClick={() => setPrintingDoc(null)} className="flex-1 rounded-xl font-semibold">
             ← Torna allo Storico
           </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              setPrintingDoc(null);
-              if (isDDT) setEditingDdt(data);
-              else if (isPurchase) setEditingPurchase(data);
-              else if (isSale) setEditingSale(data);
-            }}
-            className="flex-1 rounded-xl font-semibold"
-          >
-            <Edit className="w-4 h-4 mr-1" /> Modifica
-          </Button>
+          {!isReturn && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setPrintingDoc(null);
+                if (isDDT) setEditingDdt(data);
+                else if (isPurchase) setEditingPurchase(data);
+                else if (isSale) setEditingSale(data);
+              }}
+              className="flex-1 rounded-xl font-semibold"
+            >
+              <Edit className="w-4 h-4 mr-1" /> Modifica
+            </Button>
+          )}
           <Button onClick={() => window.print()} className="flex-[2] rounded-xl bg-secondary hover:bg-secondary/90 text-secondary-foreground font-bold">
             <Printer className="w-4 h-4 mr-1" /> Stampa Ora
           </Button>
@@ -586,19 +676,26 @@ export default function History() {
             </div>
             <div className="text-right">
               <p className="font-extrabold text-xl uppercase">
-                {isDDT ? "DDT" : isPurchase ? "Fattura Acquisti" : "Ricevuta di Vendita"}
+                {isDDT ? "DDT" : isPurchase ? "Fattura Acquisti" : isReturn ? "Nota di Storno / Reso" : "Ricevuta di Vendita"}
               </p>
               <p className="text-gray-600">
-                N° {isDDT ? (data.docNumber || "—") : isPurchase ? (data.invoice_number || "—") : (data.sale_number || "—")}
+                N° {isDDT ? (data.docNumber || "—") : isPurchase ? (data.invoice_number || "—") : isReturn ? (data.return_number || "—") : (data.sale_number || "—")}
               </p>
               <p className="text-gray-600">
-                {safeFormatDate(isDDT ? (data.docDate || data.created_date) : isPurchase ? (data.invoice_date || data.created_date) : (data.closed_at || data.created_date))}
+                {safeFormatDate(isDDT ? (data.docDate || data.created_date) : isPurchase ? (data.invoice_date || data.created_date) : isReturn ? (data.returned_at || data.created_date) : (data.closed_at || data.created_date))}
               </p>
             </div>
           </div>
 
+          {isReturn && (data.reason || data.reference) && (
+            <div className="grid grid-cols-2 gap-4 mb-4 text-sm border border-gray-200 rounded-xl p-3">
+              {data.reason && <p><span className="font-semibold">Motivo:</span> {data.reason}</p>}
+              {data.reference && <p><span className="font-semibold">Riferimento:</span> {data.reference}</p>}
+            </div>
+          )}
+
           {/* Mittente / Destinatario */}
-          {!isSale && (
+          {!isSale && !isReturn && (
             <div className="grid grid-cols-2 gap-6 mb-6">
               {isPurchase ? (
                 <>
@@ -687,7 +784,7 @@ export default function History() {
             </div>
           )}
 
-          {!isSale && (
+          {!isSale && !isReturn && (
             <div className="grid grid-cols-2 gap-8 mt-16">
               <div className="border-t-2 border-gray-400 pt-3 text-center text-xs text-gray-500">
                 {isPurchase ? "Firma Fornitore" : "Firma Destinatario per Accettazione"}
@@ -840,6 +937,7 @@ export default function History() {
           <AdvancedHistorySearch
             articles={allArticles}
             sales={sales}
+            returns={returns}
             purchases={purchases}
             ddts={ddts}
             invoices={invoices}
@@ -848,12 +946,15 @@ export default function History() {
             customers={customers}
             safeFormatDate={safeFormatDate}
             SaleCard={SaleCard}
+            ReturnCard={ReturnCard}
             PurchaseCard={PurchaseCard}
             DdtCard={DdtCard}
             onEditArticle={setEditingArticle}
             onDeleteSale={handleDeleteSale}
             onEditSale={setEditingSale}
             onPrintSale={(s) => { setPrintingDoc({ kind: "sale", data: s }); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+            onDeleteReturn={handleDeleteReturn}
+            onPrintReturn={(r) => { setPrintingDoc({ kind: "return", data: r }); window.scrollTo({ top: 0, behavior: "smooth" }); }}
             onDeletePurchase={handleDeletePurchase}
             onEditPurchase={setEditingPurchase}
             onPrintPurchase={(pur) => { setPrintingDoc({ kind: "purchase", data: pur }); window.scrollTo({ top: 0, behavior: "smooth" }); }}

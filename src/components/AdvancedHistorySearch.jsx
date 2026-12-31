@@ -20,9 +20,10 @@ const CATEGORY_COLORS = {
 };
 
 const TYPE_META = {
-  article:  { label: "Articolo",  plural: "Articoli",  icon: Package,     badge: "bg-indigo-100 text-indigo-700 border-indigo-200" },
-  sale:     { label: "Vendita",   plural: "Vendite",   icon: ShoppingCart,badge: "bg-emerald-100 text-emerald-700 border-emerald-200" },
-  purchase: { label: "Acquisto",  plural: "Acquisti",  icon: PackagePlus, badge: "bg-amber-100 text-amber-800 border-amber-200" },
+  article:  { label: "Articolo",       plural: "Articoli",              icon: Package,     badge: "bg-indigo-100 text-indigo-700 border-indigo-200" },
+  sale:     { label: "Vendita",        plural: "Vendite",               icon: ShoppingCart,badge: "bg-emerald-100 text-emerald-700 border-emerald-200" },
+  return:   { label: "Merce Stornata", plural: "Merce Stornata / Resi", icon: RotateCcw,   badge: "bg-orange-100 text-orange-800 border-orange-300" },
+  purchase: { label: "Acquisto",       plural: "Acquisti",              icon: PackagePlus, badge: "bg-amber-100 text-amber-800 border-amber-200" },
   ddt:      { label: "DDT",       plural: "DDT",       icon: Truck,       badge: "bg-sky-100 text-sky-700 border-sky-200" },
   invoice:  { label: "Fattura",   plural: "Fatture",   icon: FileText,    badge: "bg-purple-100 text-purple-700 border-purple-200" },
   contract: { label: "Contratto", plural: "Contratti", icon: ScrollText,  badge: "bg-rose-100 text-rose-700 border-rose-200" },
@@ -95,6 +96,7 @@ function matchesAmountFilters(amount, { minAmount, maxAmount }) {
 export default function AdvancedHistorySearch({
   articles = [],
   sales = [],
+  returns = [],
   purchases = [],
   ddts = [],
   invoices = [],
@@ -103,12 +105,15 @@ export default function AdvancedHistorySearch({
   customers = [],
   safeFormatDate,
   SaleCard,
+  ReturnCard,
   PurchaseCard,
   DdtCard,
   onEditArticle,
   onDeleteSale,
   onEditSale,
   onPrintSale,
+  onDeleteReturn,
+  onPrintReturn,
   onDeletePurchase,
   onEditPurchase,
   onPrintPurchase,
@@ -300,7 +305,11 @@ export default function AdvancedHistorySearch({
       return {
         allMatches: [],
         countsByType: {},
-        summary: { docTotal: 0, salesTotal: 0, purchasesTotal: 0, soldQty: 0, purchasedQty: 0, stockQty: 0, stockNec: 0 },
+        summary: {
+          docTotal: 0, salesTotal: 0, purchasesTotal: 0, returnsTotal: 0,
+          soldQty: 0, purchasedQty: 0, returnedQty: 0, returnedNec: 0,
+          stockQty: 0, stockNec: 0,
+        },
       };
     }
 
@@ -404,6 +413,62 @@ export default function AdvancedHistorySearch({
           _sortDate: sDate || "",
           _sortAmount: Number(s.total) || 0,
           _sortAlpha: `Vendita #${s.sale_number || ""}`,
+          _sortStock: 0,
+        });
+      }
+    }
+
+    // 2B. MERCE STORNATA / RESI
+    if (includeType("return") && stockFilter === "all" && ddtStatus === "all") {
+      for (const ret of returns) {
+        const rDate = ret.returned_at || ret.created_date;
+        if (!matchesDateFilters(rDate, dateOpts)) continue;
+        if (!matchesAmountFilters(ret.total, amtOpts)) continue;
+
+        const items = ret.items || [];
+        const matchingItems = items.filter(it =>
+          itemMatchesSelectedArticle(it) &&
+          itemMatchesCategory(it) &&
+          itemMatchesSupplier(it)
+        );
+        if ((hasItemConstraint || selectedSupplierObj) && matchingItems.length === 0) continue;
+
+        if (q) {
+          const numMatch = norm(ret.return_number).includes(q);
+          const refMatch = norm(ret.reference).includes(q);
+          const noteMatch = norm(ret.reason).includes(q) || norm(ret.notes).includes(q) || refMatch;
+          const itemMatch = items.some(it => itemMatchesQuery(it, q, searchField));
+          let ok = false;
+          if (searchField === "all") ok = numMatch || noteMatch || itemMatch;
+          else if (searchField === "number") ok = numMatch || refMatch;
+          else if (searchField === "customer") ok = refMatch;
+          else if (searchField === "notes_location") ok = noteMatch;
+          else if (["description", "barcode", "category", "supplier"].includes(searchField)) ok = itemMatch;
+          if (!ok) continue;
+        }
+
+        const qtyRelevantItems = matchingItems.filter(it =>
+          !q || !["description", "barcode", "category", "supplier", "all"].includes(searchField)
+            ? true
+            : (searchField === "all" && (norm(ret.return_number).includes(q) || norm(ret.reason).includes(q) || norm(ret.reference).includes(q)) && !hasItemConstraint)
+              ? true
+              : itemMatchesQuery(it, q, searchField)
+        );
+        const matchedQty = qtyRelevantItems.reduce((acc, it) => acc + (Number(it.quantity) || 0), 0);
+        const matchedNec = qtyRelevantItems.reduce((acc, it) => {
+          const catArt = resolveCatalogArticle(it);
+          const nec = Number(it.nec_kg ?? catArt?.nec_kg ?? 0) || 0;
+          return acc + nec * (Number(it.quantity) || 0);
+        }, 0);
+
+        results.push({
+          ...ret,
+          _type: "return",
+          _matchedQty: matchedQty,
+          _matchedNec: matchedNec,
+          _sortDate: rDate || "",
+          _sortAmount: Number(ret.total) || 0,
+          _sortAlpha: `Storno #${ret.return_number || ""}`,
           _sortStock: 0,
         });
       }
@@ -653,8 +718,11 @@ export default function AdvancedHistorySearch({
       docTotal: 0,
       salesTotal: 0,
       purchasesTotal: 0,
+      returnsTotal: 0,
       soldQty: 0,
       purchasedQty: 0,
+      returnedQty: 0,
+      returnedNec: 0,
       stockQty: 0,
       stockNec: 0,
     };
@@ -663,6 +731,11 @@ export default function AdvancedHistorySearch({
         sum.salesTotal += Number(r.total) || 0;
         sum.docTotal += Number(r.total) || 0;
         sum.soldQty += Number(r._matchedQty) || 0;
+      } else if (r._type === "return") {
+        sum.returnsTotal += Number(r.total) || 0;
+        sum.docTotal += Number(r.total) || 0;
+        sum.returnedQty += Number(r._matchedQty) || 0;
+        sum.returnedNec += Number(r._matchedNec) || 0;
       } else if (r._type === "purchase") {
         sum.purchasesTotal += Number(r.total) || 0;
         sum.docTotal += Number(r.total) || 0;
@@ -679,7 +752,7 @@ export default function AdvancedHistorySearch({
   }, [
     hasAnyFilter, scope, searchField, query, categoryFilter, selectedArticleObj, selectedSupplierObj,
     dateFrom, dateTo, month, year, minAmount, maxAmount, stockFilter, ddtStatus, sortBy,
-    articles, sales, purchases, ddts, invoices, contracts, suppliers, customers, articleLookups
+    articles, sales, returns, purchases, ddts, invoices, contracts, suppliers, customers, articleLookups
   ]);
 
   // Apply quick pill filter
@@ -768,6 +841,7 @@ export default function AdvancedHistorySearch({
                 <SelectItem value="all">Tutto (Ricerca Globale)</SelectItem>
                 <SelectItem value="article">Articoli (Magazzino)</SelectItem>
                 <SelectItem value="sale">Vendite (Scontrini / Ricevute)</SelectItem>
+                <SelectItem value="return">Merce Stornata / Resi (Riportata indietro)</SelectItem>
                 <SelectItem value="purchase">Acquisti (Fatture Fornitori)</SelectItem>
                 <SelectItem value="ddt">DDT (Documenti di Trasporto)</SelectItem>
                 <SelectItem value="invoice">Fatture Emesse</SelectItem>
@@ -947,7 +1021,7 @@ export default function AdvancedHistorySearch({
             Usa la barra di ricerca o le tendine qui sopra per cercare in tutto il gestionale
           </p>
           <p className="text-xs text-muted-foreground">
-            Puoi filtrare <strong>Articoli</strong>, <strong>Vendite</strong>, <strong>Acquisti</strong>, <strong>DDT</strong>, <strong>Fatture</strong>, <strong>Contratti</strong>, <strong>Fornitori</strong> e <strong>Clienti</strong> per categoria, descrizione, codice, fornitore, periodo o importo.
+            Puoi filtrare <strong>Articoli</strong>, <strong>Vendite</strong>, <strong>Merce Stornata / Resi</strong>, <strong>Acquisti</strong>, <strong>DDT</strong>, <strong>Fatture</strong>, <strong>Contratti</strong>, <strong>Fornitori</strong> e <strong>Clienti</strong> per categoria, descrizione, codice, fornitore, periodo o importo.
           </p>
           <div className="flex flex-wrap justify-center gap-2 pt-1">
             <Button variant="outline" size="sm" className="rounded-xl text-xs" onClick={() => setScope("article")}>
@@ -955,6 +1029,9 @@ export default function AdvancedHistorySearch({
             </Button>
             <Button variant="outline" size="sm" className="rounded-xl text-xs" onClick={() => setScope("sale")}>
               <ShoppingCart className="w-3.5 h-3.5 mr-1 text-emerald-600" /> Tutte le Vendite ({sales.length})
+            </Button>
+            <Button variant="outline" size="sm" className="rounded-xl text-xs" onClick={() => setScope("return")}>
+              <RotateCcw className="w-3.5 h-3.5 mr-1 text-orange-600" /> Merce Stornata / Resi ({returns.length})
             </Button>
             <Button variant="outline" size="sm" className="rounded-xl text-xs" onClick={() => setScope("purchase")}>
               <PackagePlus className="w-3.5 h-3.5 mr-1 text-amber-600" /> Tutti gli Acquisti ({purchases.length})
@@ -1026,13 +1103,19 @@ export default function AdvancedHistorySearch({
                   {summary.soldQty > 0 && <> ({summary.soldQty} pz)</>}
                 </span>
               )}
+              {(summary.returnsTotal > 0 || summary.returnedQty > 0) && (
+                <span>
+                  Stornati: <strong className="text-orange-600">€{summary.returnsTotal.toFixed(2)}</strong>
+                  {summary.returnedQty > 0 && <> (+{summary.returnedQty} pz · +{summary.returnedNec.toFixed(3)} kg NEC)</>}
+                </span>
+              )}
               {summary.purchasesTotal > 0 && (
                 <span>
                   Acquisti: <strong className="text-amber-700">€{summary.purchasesTotal.toFixed(2)}</strong>
                   {summary.purchasedQty > 0 && <> ({summary.purchasedQty} pz)</>}
                 </span>
               )}
-              {summary.docTotal > 0 && summary.salesTotal === 0 && summary.purchasesTotal === 0 && (
+              {summary.docTotal > 0 && summary.salesTotal === 0 && summary.purchasesTotal === 0 && summary.returnsTotal === 0 && (
                 <span>Totale: <strong className="text-foreground">€{summary.docTotal.toFixed(2)}</strong></span>
               )}
             </div>
@@ -1127,6 +1210,27 @@ export default function AdvancedHistorySearch({
                         onDelete={onDeleteSale}
                         onEdit={onEditSale}
                         onPrint={onPrintSale}
+                      />
+                    </div>
+                  );
+                }
+
+                // MERCE STORNATA / RESO
+                if (item._type === "return" && ReturnCard) {
+                  return (
+                    <div key={`ret-${item.id}`} className="space-y-1">
+                      <div className="flex items-center justify-between px-1">
+                        {TypeBadge}
+                        {(categoryFilter !== "all" || selectedArticleObj) && item._matchedQty > 0 && (
+                          <span className="text-[11px] font-semibold text-orange-700">
+                            Rientrati: +{item._matchedQty} pz (+{item._matchedNec.toFixed(3)} kg NEC)
+                          </span>
+                        )}
+                      </div>
+                      <ReturnCard
+                        ret={item}
+                        onDelete={onDeleteReturn}
+                        onPrint={onPrintReturn}
                       />
                     </div>
                   );
