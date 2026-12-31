@@ -13,7 +13,7 @@ function safeFormatDate(dateStr, fmt = "dd/MM/yyyy") {
   }
 }
 
-async function loadLogoDataUrl(url = "/logo.png") {
+async function loadLogoDataUrl(url = "/logo.png?v=2") {
   return new Promise((resolve) => {
     try {
       const img = new Image();
@@ -181,7 +181,7 @@ export async function generateContractColorPdf(rawContract) {
   let y = 11;
 
   // 2. Intestazione elegante e ben leggibile con Logo e Dati di Apollo Events
-  const logoDataUrl = await loadLogoDataUrl("/logo.png");
+  const logoDataUrl = await loadLogoDataUrl("/logo.png?v=2");
   if (logoDataUrl) {
     try {
       doc.addImage(logoDataUrl, "PNG", margin, y - 1, 24, 24);

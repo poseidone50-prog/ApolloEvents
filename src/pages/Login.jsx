@@ -25,7 +25,7 @@ export default function Login() {
     <div className="min-h-screen bg-background flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-sm bg-card rounded-2xl border border-border shadow-xl p-8 space-y-6">
         <div className="text-center space-y-2">
-          <img src="/logo.png" alt="Apollo Events" className="w-24 h-24 object-contain mx-auto mb-2 drop-shadow-md" />
+          <img src="/logo.png?v=2" alt="Apollo Events" className="w-28 h-28 rounded-full object-contain mx-auto mb-2 drop-shadow-lg" />
           <h1 className="text-2xl font-extrabold tracking-tight">Apollo Events</h1>
           <p className="text-sm text-muted-foreground">Area Protetta</p>
         </div>

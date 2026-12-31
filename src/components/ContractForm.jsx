@@ -13,7 +13,7 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { it } from "date-fns/locale";
 
-const LOGO = "/logo.png";
+const LOGO = "/logo.png?v=2";
 
 function safeFormatDate(dateStr, fmt = "dd/MM/yyyy") {
   if (!dateStr) return "—";

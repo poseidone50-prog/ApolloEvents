@@ -18,7 +18,7 @@ import CustomerPicker from "../components/CustomerPicker";
 import SupplierForm from "../components/SupplierForm";
 import ArticleForm from "../components/ArticleForm";
 
-const LOGO = "/logo.png";
+const LOGO = "/logo.png?v=2";
 
 function safeFormatDate(dateStr, fmt = "dd/MM/yyyy") {
   if (!dateStr) return "—";

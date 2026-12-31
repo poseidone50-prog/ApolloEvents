@@ -18,7 +18,7 @@ import SaleEditModal from "../components/SaleEditModal";
 import PurchaseEditModal from "../components/PurchaseEditModal";
 import DDTEditModal from "../components/DDTEditModal";
 
-const LOGO = "/logo.png";
+const LOGO = "/logo.png?v=2";
 const years = Array.from({ length: 2036 - 2019 }, (_, i) => String(2020 + i));
 const months = [
   { value: "1", label: "Gennaio" }, { value: "2", label: "Febbraio" },

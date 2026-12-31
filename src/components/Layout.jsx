@@ -33,7 +33,7 @@ export default function Layout() {
       <header className="bg-card text-card-foreground sticky top-0 z-50 border-b border-border shadow-sm print:hidden">
         <div className="flex items-center justify-between px-4 h-14">
           <Link to="/" className="flex items-center gap-2">
-            <img src="/logo.png" alt="Apollo Events" className="h-9 w-9 object-contain drop-shadow-md" />
+            <img src="/logo.png?v=2" alt="Apollo Events" className="h-10 w-10 rounded-full object-contain drop-shadow-md" />
             <span className="font-bold text-lg tracking-tight hidden sm:block text-primary">Apollo Events</span>
           </Link>
           
