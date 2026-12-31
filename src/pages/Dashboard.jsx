@@ -11,19 +11,22 @@ import StatCard from "../components/StatCard";
 export default function Dashboard() {
   const [articles, setArticles] = useState([]);
   const [sales, setSales] = useState([]);
+  const [returns, setReturns] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function load() {
       try {
-        const [arts, sls, sups] = await Promise.all([
-          base44.entities.Article.list(),
-          base44.entities.Sale.filter({ status: "closed" }, "-created_date", 10),
-          base44.entities.Supplier.list()
+        const [arts, sls, rets, sups] = await Promise.all([
+          base44.entities.Article.list("-updated_date", 5000),
+          base44.entities.Sale.filter({ status: "closed" }, "-created_date", 5000),
+          base44.entities.Return.list("-created_date", 5000),
+          base44.entities.Supplier.list("-created_date", 5000)
         ]);
         setArticles(arts);
         setSales(sls);
+        setReturns(rets);
         setSuppliers(sups);
       } catch (error) {
         console.error("Dashboard data load error:", error);
@@ -36,12 +39,18 @@ export default function Dashboard() {
 
   const totalArticles = articles.length;
   const totalStock = articles.reduce((sum, a) => sum + (a.quantity || 0), 0);
+  const todayStr = new Date().toDateString();
   const todaySales = sales.filter((s) => {
     const d = new Date(s.closed_at || s.created_date);
-    const today = new Date();
-    return d.toDateString() === today.toDateString();
+    return !isNaN(d.getTime()) && d.toDateString() === todayStr;
   });
-  const todayRevenue = todaySales.reduce((sum, s) => sum + (s.total || 0), 0);
+  const todayReturns = returns.filter((r) => {
+    const d = new Date(r.returned_at || r.created_date);
+    return !isNaN(d.getTime()) && d.toDateString() === todayStr;
+  });
+  const todayGrossRevenue = todaySales.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+  const todayReturnsTotal = todayReturns.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
+  const todayRevenue = todayGrossRevenue - todayReturnsTotal;
 
   if (loading) {
     return (
@@ -88,8 +97,14 @@ export default function Dashboard() {
 
       {/* Revenue today */}
       <div className="bg-card rounded-xl p-4 shadow-sm border border-border">
-        <p className="text-xs text-muted-foreground uppercase tracking-wider font-medium">Incasso Oggi</p>
+        <p className="text-xs text-muted-foreground uppercase tracking-wider font-medium">Incasso Oggi (Netto)</p>
         <p className="text-3xl font-extrabold mt-1">€ {todayRevenue.toFixed(2)}</p>
+        {todayReturns.length > 0 && (
+          <p className="text-xs text-muted-foreground mt-1">
+            Vendite: € {todayGrossRevenue.toFixed(2)} · Storni ({todayReturns.length}):{" "}
+            <span className="text-orange-600 font-semibold">−€ {todayReturnsTotal.toFixed(2)}</span>
+          </p>
+        )}
       </div>
 
       {/* Quick Actions */}

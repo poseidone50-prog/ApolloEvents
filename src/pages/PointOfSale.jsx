@@ -58,6 +58,7 @@ export default function PointOfSale() {
 
   // Modale di conferma Storno (dal tasto STORNO dentro lo scontrino)
   const [showStornoModal, setShowStornoModal] = useState(false);
+  const [returnPaymentMethod, setReturnPaymentMethod] = useState("contanti"); // "contanti" | "pos"
   const [returnReason, setReturnReason] = useState("Prodotto non utilizzato");
   const [returnReference, setReturnReference] = useState("");
   const [returnNotes, setReturnNotes] = useState("");
@@ -291,6 +292,7 @@ export default function PointOfSale() {
         total: total,
         pieces_total: cartPieces,
         nec_total: cartNecTotal,
+        payment_method: returnPaymentMethod, // "contanti" | "pos"
         reason: returnReason,
         reference: returnReference.trim(),
         notes: returnNotes.trim(),
@@ -305,6 +307,7 @@ export default function PointOfSale() {
       setCart([]);
       setDiscount(0);
       setShowStornoModal(false);
+      setReturnPaymentMethod("contanti");
       setReturnReason("Prodotto non utilizzato");
       setReturnReference("");
       setReturnNotes("");
@@ -690,6 +693,28 @@ export default function PointOfSale() {
               </div>
 
               <div className="space-y-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">Modalità rimborso / storno (per scala incassi)</Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      type="button"
+                      variant={returnPaymentMethod === "contanti" ? "default" : "outline"}
+                      onClick={() => setReturnPaymentMethod("contanti")}
+                      className={returnPaymentMethod === "contanti" ? "h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs" : "h-10 rounded-xl font-semibold text-xs"}
+                    >
+                      <Banknote className="w-4 h-4 mr-1.5" /> Contanti
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={returnPaymentMethod === "pos" ? "default" : "outline"}
+                      onClick={() => setReturnPaymentMethod("pos")}
+                      className={returnPaymentMethod === "pos" ? "h-10 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs" : "h-10 rounded-xl font-semibold text-xs"}
+                    >
+                      <CreditCard className="w-4 h-4 mr-1.5" /> Carta / POS
+                    </Button>
+                  </div>
+                </div>
+
                 <div className="space-y-1">
                   <Label className="text-xs">Motivo dello storno</Label>
                   <Select value={returnReason} onValueChange={setReturnReason}>

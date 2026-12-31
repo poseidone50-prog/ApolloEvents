@@ -145,22 +145,40 @@ function ReturnCard({ ret, onDelete, onPrint }) {
   const [open, setOpen] = useState(false);
   const totalPieces = (ret.items || []).reduce((s, i) => s + (Number(i.quantity) || 0), 0);
   const totalNec = Number(ret.nec_total ?? (ret.items || []).reduce((s, i) => s + ((Number(i.nec_kg) || 0) * (Number(i.quantity) || 0)), 0));
+  const pm = (ret.payment_method || "").toLowerCase();
+  const isPos = pm === "pos" || pm === "carta";
+  const isCash = pm === "contanti" || pm === "cash";
   return (
-    <div className="bg-card rounded-xl border border-orange-300/70 dark:border-orange-700/60 shadow-sm overflow-hidden">
+    <div className="bg-card rounded-xl border border-orange-300/80 dark:border-orange-700/60 shadow-sm overflow-hidden">
       <button onClick={() => setOpen(!open)} className="w-full p-4 text-left">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="font-semibold text-foreground">
-              Storno #{ret.return_number || "—"}
-              {ret.reason ? <span className="text-xs font-normal text-orange-700 dark:text-orange-400 ml-2">· {ret.reason}</span> : null}
-            </p>
-            <p className="text-xs text-muted-foreground">
+            <div className="flex items-center gap-2 flex-wrap">
+              <p className="font-semibold text-orange-800 dark:text-orange-300">
+                Storno #{ret.return_number || "—"}
+              </p>
+              <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-300">
+                RESO / STORNO
+              </span>
+              {isPos && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 border border-blue-200">
+                  <CreditCard className="w-3 h-3" /> Carta / POS
+                </span>
+              )}
+              {isCash && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
+                  <Banknote className="w-3 h-3" /> Contanti
+                </span>
+              )}
+              {ret.reason ? <span className="text-xs font-normal text-orange-700 dark:text-orange-400">· {ret.reason}</span> : null}
+            </div>
+            <p className="text-xs text-muted-foreground mt-0.5">
               {safeFormatDate(ret.returned_at || ret.created_date, "dd/MM/yyyy HH:mm")} · +{totalPieces} pz · +{totalNec.toFixed(3)} kg NEC
               {ret.reference ? ` · Rif: ${ret.reference}` : ""}
             </p>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            <span className="font-bold text-orange-700 dark:text-orange-400">€{(Number(ret.total) || 0).toFixed(2)}</span>
+            <span className="font-bold text-orange-700 dark:text-orange-400">−€{(Number(ret.total) || 0).toFixed(2)}</span>
             {open ? <ChevronUp className="w-4 h-4 text-muted-foreground" /> : <ChevronDown className="w-4 h-4 text-muted-foreground" />}
           </div>
         </div>
@@ -189,9 +207,9 @@ function ReturnCard({ ret, onDelete, onPrint }) {
             <span>Ricaricato in magazzino</span>
             <span className="font-semibold text-emerald-600">+{totalPieces} pz · +{totalNec.toFixed(3)} kg NEC</span>
           </div>
-          <div className="flex justify-between font-bold">
+          <div className="flex justify-between font-bold text-orange-700 dark:text-orange-400">
             <span>Totale Stornato</span>
-            <span>€{(Number(ret.total) || 0).toFixed(2)}</span>
+            <span>−€{(Number(ret.total) || 0).toFixed(2)}</span>
           </div>
           <div className="flex gap-2 pt-2 border-t border-border flex-wrap">
             {onPrint && (
@@ -623,6 +641,35 @@ export default function History() {
            pmText.includes(q) ||
            (s.items || []).some(i => (i.description || "").toLowerCase().includes(q) || (i.barcode || "").toLowerCase().includes(q));
   });
+  const filteredReturns = filterByDate(returns, "returned_at", sDay, sMonth, sYear).filter(r => {
+    const pm = (r.payment_method || "").toLowerCase();
+    if (sPayment === "pos" && pm !== "pos" && pm !== "carta") return false;
+    if (sPayment === "contanti" && pm !== "contanti" && pm !== "cash") return false;
+    if (sPayment === "unspecified" && pm) return false;
+    if (!sSearch) return true;
+    const q = sSearch.toLowerCase();
+    const pmText = pm === "pos" || pm === "carta" ? "carta pos" : pm === "contanti" || pm === "cash" ? "contanti" : "";
+    return String(r.return_number || "").toLowerCase().includes(q) ||
+           String(r.reason || "").toLowerCase().includes(q) ||
+           String(r.reference || "").toLowerCase().includes(q) ||
+           "storno reso".includes(q) ||
+           pmText.includes(q) ||
+           (r.items || []).some(i => (i.description || "").toLowerCase().includes(q) || (i.barcode || "").toLowerCase().includes(q));
+  });
+  const salesAndReturns = [
+    ...filteredSales.map(s => ({ ...s, _entryKind: "sale", _entryDate: s.closed_at || s.created_date || "" })),
+    ...filteredReturns.map(r => ({ ...r, _entryKind: "return", _entryDate: r.returned_at || r.created_date || "" })),
+  ].sort((a, b) => (b._entryDate || "").localeCompare(a._entryDate || ""));
+
+  const grossSalesTotal = filteredSales.reduce((s, v) => s + (Number(v.total) || 0), 0);
+  const returnsTabTotal = filteredReturns.reduce((s, v) => s + (Number(v.total) || 0), 0);
+  const netSalesTotal = grossSalesTotal - returnsTabTotal;
+  const netCashTotal =
+    filteredSales.filter(v => ["contanti", "cash"].includes((v.payment_method || "").toLowerCase())).reduce((s, v) => s + (Number(v.total) || 0), 0) -
+    filteredReturns.filter(v => ["contanti", "cash"].includes((v.payment_method || "").toLowerCase())).reduce((s, v) => s + (Number(v.total) || 0), 0);
+  const netPosTotal =
+    filteredSales.filter(v => ["pos", "carta"].includes((v.payment_method || "").toLowerCase())).reduce((s, v) => s + (Number(v.total) || 0), 0) -
+    filteredReturns.filter(v => ["pos", "carta"].includes((v.payment_method || "").toLowerCase())).reduce((s, v) => s + (Number(v.total) || 0), 0);
   const filteredPurchases = filterByDate(purchases, "created_date", pDay, pMonth, pYear).filter(p => {
     if (!pSearch) return true;
     const q = pSearch.toLowerCase();
@@ -875,28 +922,47 @@ export default function History() {
           </div>
           <DateFilters day={sDay} month={sMonth} year={sYear} setDay={setSDay} setMonth={setSMonth} setYear={setSYear} />
           <div className="bg-card rounded-xl p-3 border border-border flex flex-wrap justify-between gap-2 text-sm">
-            <span className="text-muted-foreground">{filteredSales.length} vendite</span>
+            <span className="text-muted-foreground">
+              {filteredSales.length} vendite
+              {filteredReturns.length > 0 && (
+                <span className="text-orange-700 font-semibold"> · {filteredReturns.length} {filteredReturns.length === 1 ? "storno" : "storni"}</span>
+              )}
+            </span>
             <div className="flex flex-wrap gap-3 items-center">
               <span className="text-xs text-emerald-700 font-semibold">
-                Contanti: €{filteredSales.filter(v => ["contanti", "cash"].includes((v.payment_method || "").toLowerCase())).reduce((s, v) => s + (Number(v.total) || 0), 0).toFixed(2)}
+                Contanti: €{netCashTotal.toFixed(2)}
               </span>
               <span className="text-xs text-blue-700 font-semibold">
-                POS: €{filteredSales.filter(v => ["pos", "carta"].includes((v.payment_method || "").toLowerCase())).reduce((s, v) => s + (Number(v.total) || 0), 0).toFixed(2)}
+                POS: €{netPosTotal.toFixed(2)}
               </span>
-              <span className="font-bold">Totale: €{filteredSales.reduce((s, v) => s + (Number(v.total) || 0), 0).toFixed(2)}</span>
+              {filteredReturns.length > 0 && (
+                <span className="text-xs text-orange-700 font-semibold">
+                  Storni: −€{returnsTabTotal.toFixed(2)}
+                </span>
+              )}
+              <span className="font-bold">Incasso Netto: €{netSalesTotal.toFixed(2)}</span>
             </div>
           </div>
-          {filteredSales.length === 0 ? (
-            <p className="text-center text-muted-foreground py-8">Nessuna vendita trovata</p>
-          ) : filteredSales.map(sale => (
-            <SaleCard
-              key={sale.id}
-              sale={sale}
-              onDelete={handleDeleteSale}
-              onEdit={setEditingSale}
-              onPrint={(s) => { setPrintingDoc({ kind: "sale", data: s }); window.scrollTo({ top: 0, behavior: "smooth" }); }}
-            />
-          ))}
+          {salesAndReturns.length === 0 ? (
+            <p className="text-center text-muted-foreground py-8">Nessuna vendita o storno trovato</p>
+          ) : salesAndReturns.map(entry =>
+            entry._entryKind === "sale" ? (
+              <SaleCard
+                key={`s-${entry.id}`}
+                sale={entry}
+                onDelete={handleDeleteSale}
+                onEdit={setEditingSale}
+                onPrint={(s) => { setPrintingDoc({ kind: "sale", data: s }); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+              />
+            ) : (
+              <ReturnCard
+                key={`r-${entry.id}`}
+                ret={entry}
+                onDelete={handleDeleteReturn}
+                onPrint={(r) => { setPrintingDoc({ kind: "return", data: r }); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+              />
+            )
+          )}
         </TabsContent>
 
         {/* ACQUISTI */}

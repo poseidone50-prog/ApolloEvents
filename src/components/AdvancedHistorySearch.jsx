@@ -310,7 +310,11 @@ export default function AdvancedHistorySearch({
         allMatches: [],
         countsByType: {},
         summary: {
-          docTotal: 0, salesTotal: 0, salesCashTotal: 0, salesPosTotal: 0, purchasesTotal: 0, returnsTotal: 0,
+          docTotal: 0,
+          salesCount: 0, salesTotal: 0, salesCashTotal: 0, salesPosTotal: 0,
+          returnsCount: 0, returnsTotal: 0, returnsCashTotal: 0, returnsPosTotal: 0,
+          netRevenue: 0, netCash: 0, netPos: 0,
+          purchasesTotal: 0,
           soldQty: 0, purchasedQty: 0, returnedQty: 0, returnedNec: 0,
           stockQty: 0, stockNec: 0,
         },
@@ -325,8 +329,11 @@ export default function AdvancedHistorySearch({
     const hasItemConstraint = Boolean(categoryFilter !== "all" || selectedArticleObj);
 
     const includeType = (type) => {
-      if (paymentFilter !== "all" && type !== "sale") return false;
-      return scope === "all" || scope === type;
+      if (paymentFilter !== "all" && type !== "sale" && type !== "return") return false;
+      if (scope === "all") return true;
+      // Quando si cercano le Vendite, includiamo sia le Vendite che gli Storni per mostrare storico completo e incasso netto reale
+      if (scope === "sale") return type === "sale" || type === "return";
+      return scope === type;
     };
     const results = [];
 
@@ -441,6 +448,13 @@ export default function AdvancedHistorySearch({
         if (!matchesDateFilters(rDate, dateOpts)) continue;
         if (!matchesAmountFilters(ret.total, amtOpts)) continue;
 
+        const pm = norm(ret.payment_method);
+        const isPos = pm === "pos" || pm === "carta";
+        const isCash = pm === "contanti" || pm === "cash";
+        if (paymentFilter === "pos" && !isPos) continue;
+        if (paymentFilter === "contanti" && !isCash) continue;
+        if (paymentFilter === "unspecified" && (isPos || isCash)) continue;
+
         const items = ret.items || [];
         const matchingItems = items.filter(it =>
           itemMatchesSelectedArticle(it) &&
@@ -449,13 +463,15 @@ export default function AdvancedHistorySearch({
         );
         if ((hasItemConstraint || selectedSupplierObj) && matchingItems.length === 0) continue;
 
+        const pmSearchStr = isPos ? "carta pos bancomat" : isCash ? "contanti cash" : "";
         if (q) {
           const numMatch = norm(ret.return_number).includes(q);
           const refMatch = norm(ret.reference).includes(q);
+          const pmMatch = pmSearchStr.includes(q) || "storno reso".includes(q);
           const noteMatch = norm(ret.reason).includes(q) || norm(ret.notes).includes(q) || refMatch;
           const itemMatch = items.some(it => itemMatchesQuery(it, q, searchField));
           let ok = false;
-          if (searchField === "all") ok = numMatch || noteMatch || itemMatch;
+          if (searchField === "all") ok = numMatch || pmMatch || noteMatch || itemMatch;
           else if (searchField === "number") ok = numMatch || refMatch;
           else if (searchField === "customer") ok = refMatch;
           else if (searchField === "notes_location") ok = noteMatch;
@@ -466,7 +482,7 @@ export default function AdvancedHistorySearch({
         const qtyRelevantItems = matchingItems.filter(it =>
           !q || !["description", "barcode", "category", "supplier", "all"].includes(searchField)
             ? true
-            : (searchField === "all" && (norm(ret.return_number).includes(q) || norm(ret.reason).includes(q) || norm(ret.reference).includes(q)) && !hasItemConstraint)
+            : (searchField === "all" && (norm(ret.return_number).includes(q) || norm(ret.reason).includes(q) || norm(ret.reference).includes(q) || pmSearchStr.includes(q) || "storno reso".includes(q)) && !hasItemConstraint)
               ? true
               : itemMatchesQuery(it, q, searchField)
         );
@@ -729,14 +745,21 @@ export default function AdvancedHistorySearch({
       counts[r._type] = (counts[r._type] || 0) + 1;
     }
 
-    // Summary stats
+    // Summary stats (incassi al netto degli storni)
     const sum = {
       docTotal: 0,
+      salesCount: 0,
       salesTotal: 0,
       salesCashTotal: 0,
       salesPosTotal: 0,
-      purchasesTotal: 0,
+      returnsCount: 0,
       returnsTotal: 0,
+      returnsCashTotal: 0,
+      returnsPosTotal: 0,
+      netRevenue: 0,
+      netCash: 0,
+      netPos: 0,
+      purchasesTotal: 0,
       soldQty: 0,
       purchasedQty: 0,
       returnedQty: 0,
@@ -748,14 +771,20 @@ export default function AdvancedHistorySearch({
       if (r._type === "sale") {
         const t = Number(r.total) || 0;
         const pm = norm(r.payment_method);
+        sum.salesCount += 1;
         sum.salesTotal += t;
         if (pm === "contanti" || pm === "cash") sum.salesCashTotal += t;
         else if (pm === "pos" || pm === "carta") sum.salesPosTotal += t;
         sum.docTotal += t;
         sum.soldQty += Number(r._matchedQty) || 0;
       } else if (r._type === "return") {
-        sum.returnsTotal += Number(r.total) || 0;
-        sum.docTotal += Number(r.total) || 0;
+        const t = Number(r.total) || 0;
+        const pm = norm(r.payment_method);
+        sum.returnsCount += 1;
+        sum.returnsTotal += t;
+        if (pm === "contanti" || pm === "cash") sum.returnsCashTotal += t;
+        else if (pm === "pos" || pm === "carta") sum.returnsPosTotal += t;
+        sum.docTotal -= t;
         sum.returnedQty += Number(r._matchedQty) || 0;
         sum.returnedNec += Number(r._matchedNec) || 0;
       } else if (r._type === "purchase") {
@@ -769,6 +798,9 @@ export default function AdvancedHistorySearch({
         sum.stockNec += (Number(r.nec_kg) || 0) * (Number(r.quantity) || 0);
       }
     }
+    sum.netRevenue = sum.salesTotal - sum.returnsTotal;
+    sum.netCash = sum.salesCashTotal - sum.returnsCashTotal;
+    sum.netPos = sum.salesPosTotal - sum.returnsPosTotal;
 
     return { allMatches: results, countsByType: counts, summary: sum };
   }, [
@@ -777,9 +809,9 @@ export default function AdvancedHistorySearch({
     articles, sales, returns, purchases, ddts, invoices, contracts, suppliers, customers, articleLookups
   ]);
 
-  // Apply quick pill filter
+  // Apply quick pill filter (enabled for "all" and "sale" which combines sales + returns)
   const visibleResults = useMemo(() => {
-    if (pillType === "all" || scope !== "all") return allMatches;
+    if (pillType === "all" || (scope !== "all" && scope !== "sale")) return allMatches;
     return allMatches.filter(r => r._type === pillType);
   }, [allMatches, pillType, scope]);
 
@@ -863,8 +895,8 @@ export default function AdvancedHistorySearch({
               <SelectContent>
                 <SelectItem value="all">Tutto (Ricerca Globale)</SelectItem>
                 <SelectItem value="article">Articoli (Magazzino)</SelectItem>
-                <SelectItem value="sale">Vendite (Scontrini / Ricevute)</SelectItem>
-                <SelectItem value="return">Merce Stornata / Resi (Riportata indietro)</SelectItem>
+                <SelectItem value="sale">Vendite (Scontrini + Storni)</SelectItem>
+                <SelectItem value="return">Solo Merce Stornata / Resi</SelectItem>
                 <SelectItem value="purchase">Acquisti (Fatture Fornitori)</SelectItem>
                 <SelectItem value="ddt">DDT (Documenti di Trasporto)</SelectItem>
                 <SelectItem value="invoice">Fatture Emesse</SelectItem>
@@ -1090,8 +1122,8 @@ export default function AdvancedHistorySearch({
       {/* RISULTATI */}
       {hasAnyFilter && (
         <>
-          {/* Pillole conteggio per tipo (quando in ricerca globale) */}
-          {scope === "all" && allMatches.length > 0 && (
+          {/* Pillole conteggio per tipo (quando in ricerca globale o vendite+storni) */}
+          {(scope === "all" || scope === "sale") && allMatches.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -1141,23 +1173,32 @@ export default function AdvancedHistorySearch({
                   {summary.stockNec > 0 && <> · NEC: <strong className="text-foreground">{summary.stockNec.toFixed(2)} kg</strong></>}
                 </span>
               )}
-              {summary.salesTotal > 0 && (
-                <span className="flex flex-wrap items-center gap-x-2">
+              {summary.salesCount > 0 && (
+                <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                   <span>
-                    Vendite: <strong className="text-emerald-600">€{summary.salesTotal.toFixed(2)}</strong>
-                    {summary.soldQty > 0 && <> ({summary.soldQty} pz)</>}
+                    Incasso Netto: <strong className="text-emerald-600">€{summary.netRevenue.toFixed(2)}</strong>
                   </span>
-                  {summary.salesCashTotal > 0 && (
-                    <span className="text-xs text-emerald-700">· Contanti: €{summary.salesCashTotal.toFixed(2)}</span>
+                  {summary.returnsCount > 0 && (
+                    <span className="text-xs text-muted-foreground">
+                      (Vendite: €{summary.salesTotal.toFixed(2)} · Storni: <strong className="text-orange-600">−€{summary.returnsTotal.toFixed(2)}</strong>)
+                    </span>
                   )}
-                  {summary.salesPosTotal > 0 && (
-                    <span className="text-xs text-blue-700">· POS: €{summary.salesPosTotal.toFixed(2)}</span>
+                  {(summary.salesCashTotal > 0 || summary.returnsCashTotal > 0) && (
+                    <span className="text-xs text-emerald-700 font-semibold">· Contanti: €{summary.netCash.toFixed(2)}</span>
+                  )}
+                  {(summary.salesPosTotal > 0 || summary.returnsPosTotal > 0) && (
+                    <span className="text-xs text-blue-700 font-semibold">· POS: €{summary.netPos.toFixed(2)}</span>
+                  )}
+                  {summary.soldQty > 0 && (
+                    <span className="text-xs">
+                      · Pz netti: <strong>{summary.soldQty - summary.returnedQty}</strong>
+                    </span>
                   )}
                 </span>
               )}
-              {(summary.returnsTotal > 0 || summary.returnedQty > 0) && (
+              {summary.salesCount === 0 && (summary.returnsTotal > 0 || summary.returnedQty > 0) && (
                 <span>
-                  Stornati: <strong className="text-orange-600">€{summary.returnsTotal.toFixed(2)}</strong>
+                  Stornati: <strong className="text-orange-600">−€{summary.returnsTotal.toFixed(2)}</strong>
                   {summary.returnedQty > 0 && <> (+{summary.returnedQty} pz · +{summary.returnedNec.toFixed(3)} kg NEC)</>}
                 </span>
               )}
@@ -1167,7 +1208,7 @@ export default function AdvancedHistorySearch({
                   {summary.purchasedQty > 0 && <> ({summary.purchasedQty} pz)</>}
                 </span>
               )}
-              {summary.docTotal > 0 && summary.salesTotal === 0 && summary.purchasesTotal === 0 && summary.returnsTotal === 0 && (
+              {summary.docTotal > 0 && summary.salesCount === 0 && summary.purchasesTotal === 0 && summary.returnsCount === 0 && (
                 <span>Totale: <strong className="text-foreground">€{summary.docTotal.toFixed(2)}</strong></span>
               )}
             </div>
