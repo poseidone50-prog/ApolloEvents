@@ -456,7 +456,7 @@ export default function PointOfSale() {
               </div>
               <p className="font-bold text-base sm:text-lg text-foreground">Scontrino pronto</p>
               <p className="text-xs sm:text-sm text-muted-foreground mt-1 max-w-md">
-                Scansiona un codice a barre o cerca un articolo qui sopra, poi scegli <strong>Contanti</strong>, <strong>Carta / POS</strong> oppure <strong>Storno</strong>.
+                Scansiona un codice a barre o cerca un articolo qui sopra, poi scegli <strong>Storno</strong>, <strong>Carta / POS</strong> oppure <strong>Contanti</strong>.
               </p>
             </div>
           ) : (
@@ -586,25 +586,19 @@ export default function PointOfSale() {
             </div>
           </div>
 
-          {/* TUTTI E 3 I PULSANTI AFFIANCATI E SUBITO VISIBILI: CONTANTI · CARTA/POS · STORNO */}
+          {/* TUTTI E 3 I PULSANTI AFFIANCATI E SUBITO VISIBILI: STORNO (SX) · CARTA/POS (CENTRO) · CONTANTI (DX) */}
           <div className="grid grid-cols-3 gap-2 sm:gap-3">
             <Button
               type="button"
-              onClick={() => closeSale("contanti")}
+              onClick={() => setShowStornoModal(true)}
               disabled={cart.length === 0 || Boolean(closingMethod)}
-              className="h-13 sm:h-14 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-md flex items-center justify-center gap-2 transition-all px-2"
+              className="h-13 sm:h-14 rounded-xl bg-amber-500 hover:bg-amber-600 text-white shadow-md flex items-center justify-center gap-2 transition-all px-2"
             >
-              {closingMethod === "contanti" ? (
-                <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              ) : (
-                <>
-                  <Banknote className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
-                  <div className="text-left leading-tight">
-                    <span className="block font-black text-xs sm:text-base tracking-wide">CONTANTI</span>
-                    <span className="hidden sm:block text-[10px] font-medium text-emerald-100">Scarica vendita</span>
-                  </div>
-                </>
-              )}
+              <RotateCcw className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
+              <div className="text-left leading-tight">
+                <span className="block font-black text-xs sm:text-base tracking-wide">STORNO</span>
+                <span className="hidden sm:block text-[10px] font-medium text-amber-50">Ricarica +NEC</span>
+              </div>
             </Button>
 
             <Button
@@ -628,15 +622,21 @@ export default function PointOfSale() {
 
             <Button
               type="button"
-              onClick={() => setShowStornoModal(true)}
+              onClick={() => closeSale("contanti")}
               disabled={cart.length === 0 || Boolean(closingMethod)}
-              className="h-13 sm:h-14 rounded-xl bg-amber-500 hover:bg-amber-600 text-white shadow-md flex items-center justify-center gap-2 transition-all px-2"
+              className="h-13 sm:h-14 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-md flex items-center justify-center gap-2 transition-all px-2"
             >
-              <RotateCcw className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
-              <div className="text-left leading-tight">
-                <span className="block font-black text-xs sm:text-base tracking-wide">STORNO</span>
-                <span className="hidden sm:block text-[10px] font-medium text-amber-50">Ricarica +NEC</span>
-              </div>
+              {closingMethod === "contanti" ? (
+                <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              ) : (
+                <>
+                  <Banknote className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
+                  <div className="text-left leading-tight">
+                    <span className="block font-black text-xs sm:text-base tracking-wide">CONTANTI</span>
+                    <span className="hidden sm:block text-[10px] font-medium text-emerald-100">Scarica vendita</span>
+                  </div>
+                </>
+              )}
             </Button>
           </div>
         </div>
@@ -658,8 +658,8 @@ export default function PointOfSale() {
                   <RotateCcw className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-base text-foreground leading-tight">Conferma Storno / Reso</h3>
-                  <p className="text-xs text-muted-foreground">I prodotti rientreranno subito in magazzino</p>
+                  <h3 className="font-extrabold text-base text-foreground leading-tight">Confermi lo Storno dello Scontrino?</h3>
+                  <p className="text-xs text-muted-foreground">I prodotti verranno ricaricati subito in magazzino e nel NEC</p>
                 </div>
               </div>
               <button
@@ -746,7 +746,7 @@ export default function PointOfSale() {
                   ) : (
                     <>
                       <RotateCcw className="w-4 h-4 mr-1.5" />
-                      Conferma Storno
+                      Sì, Conferma Storno
                     </>
                   )}
                 </Button>
