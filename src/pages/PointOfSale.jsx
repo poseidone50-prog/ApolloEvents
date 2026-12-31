@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, useRef } from "react";
 import { base44 } from "@/api/base44Client";
 import {
   ShoppingCart, Plus, Minus, Trash2, Search, XCircle,
-  Calendar, RotateCcw, Flame, CreditCard, Banknote, Receipt, Barcode, Package, X
+  Calendar, RotateCcw, Flame, CreditCard, Banknote, Receipt,
+  X, History as HistoryIcon, ChevronDown, ChevronUp
 } from "lucide-react";
 import { format } from "date-fns";
 import { it } from "date-fns/locale";
@@ -22,14 +23,23 @@ const RETURN_REASONS = [
   "Altro",
 ];
 
-const QUICK_CATEGORIES = ["Tutte", "F2 5°C", "F2 5°D", "F2 5°E", "F3 4°"];
-
 const CATEGORY_COLORS = {
   "F2 5°C": "bg-blue-100 text-blue-700",
   "F2 5°D": "bg-orange-100 text-orange-700",
   "F2 5°E": "bg-amber-100 text-amber-700",
   "F3 4°": "bg-red-100 text-red-700",
 };
+
+function safeFormatDate(dateStr, fmt = "dd/MM/yyyy HH:mm") {
+  if (!dateStr) return "—";
+  try {
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return String(dateStr);
+    return format(d, fmt, { locale: it });
+  } catch {
+    return String(dateStr);
+  }
+}
 
 const playBeep = () => {
   try {
@@ -51,12 +61,13 @@ const playBeep = () => {
 export default function PointOfSale() {
   const [articles, setArticles] = useState([]);
   const [articleMap, setArticleMap] = useState(new Map());
+  const [recentSales, setRecentSales] = useState([]);
+  const [expandedSaleId, setExpandedSaleId] = useState(null);
   const [cart, setCart] = useState([]);
   const [barcode, setBarcode] = useState("");
   const [discount, setDiscount] = useState(0);
   const [closingMethod, setClosingMethod] = useState(null); // null | "contanti" | "pos" | "storno"
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [quickCategory, setQuickCategory] = useState("Tutte");
   const inputRef = useRef(null);
 
   // Modale di conferma Storno (dal tasto STORNO dentro lo scontrino)
@@ -74,8 +85,15 @@ export default function PointOfSale() {
     return arts;
   };
 
+  const loadRecentSales = async () => {
+    const sls = await base44.entities.Sale.filter({ status: "closed" }, "-created_date", 5);
+    setRecentSales(sls);
+    return sls;
+  };
+
   useEffect(() => {
     loadArticles();
+    loadRecentSales();
   }, []);
 
   const articleById = useMemo(() => {
@@ -195,7 +213,6 @@ export default function PointOfSale() {
       return;
     }
 
-    // Controlla giacenza prima di scaricare la vendita
     if (outOfStockItems.length > 0) {
       const first = outOfStockItems[0];
       const catArt = articleById.get(first.article_id);
@@ -242,7 +259,7 @@ export default function PointOfSale() {
         }
       }
 
-      await loadArticles();
+      await Promise.all([loadArticles(), loadRecentSales()]);
 
       setCart([]);
       setDiscount(0);
@@ -277,7 +294,6 @@ export default function PointOfSale() {
       });
       const nextNum = `ST-${String(todaysReturns.length + 1).padStart(2, "0")} del ${todayStr}`;
 
-      // Ricarica giacenze (e quindi automaticamente il NEC totale e per categoria)
       const latestArticles = await base44.entities.Article.list("-updated_date", 5000);
       for (const item of cart) {
         const art = latestArticles.find(
@@ -290,7 +306,6 @@ export default function PointOfSale() {
         }
       }
 
-      // Salva traccia completa dello storno (visibile in Storico -> Ricerca Avanzata)
       await base44.entities.Return.create({
         return_number: nextNum,
         returned_at: new Date().toISOString(),
@@ -337,19 +352,9 @@ export default function PointOfSale() {
   };
 
   const suggestions = getSuggestions();
-  const availableCount = articles.filter(a => (Number(a.quantity) || 0) > 0).length;
-
-  const quickArticles = useMemo(() => {
-    const list = quickCategory === "Tutte"
-      ? articles
-      : articles.filter(a => a.category === quickCategory);
-    return [...list]
-      .sort((a, b) => (a.description || "").localeCompare(b.description || "", "it"))
-      .slice(0, 30);
-  }, [articles, quickCategory]);
 
   return (
-    <div className="space-y-5 pb-24 md:pb-6">
+    <div className="max-w-3xl mx-auto space-y-6 pb-24 md:pb-8">
       {/* HEADER ACCOGLIENTE */}
       <div className="bg-gradient-to-r from-card via-card to-amber-50/70 dark:to-amber-950/20 rounded-2xl border border-border px-4 sm:px-5 py-3.5 shadow-sm flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-3">
@@ -363,423 +368,429 @@ export default function PointOfSale() {
               Vendita a Banco
             </h1>
             <p className="text-xs text-muted-foreground">
-              Cassa rapida · Vendita Contanti / POS e Storno con aggiornamento automatico magazzino e NEC
+              Cassa rapida · Vendita Contanti / POS e Storno
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs font-medium bg-background border border-border px-3 py-1.5 rounded-full text-muted-foreground flex items-center gap-1.5">
-            <Calendar className="w-3.5 h-3.5 text-secondary" />
-            <span className="capitalize">{format(new Date(), "EEEE d MMMM yyyy", { locale: it })}</span>
-          </span>
-          <span className="text-xs font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 px-3 py-1.5 rounded-full">
-            {availableCount} articoli disponibili
-          </span>
-        </div>
+        <span className="text-xs font-medium bg-background border border-border px-3 py-1.5 rounded-full text-muted-foreground flex items-center gap-1.5">
+          <Calendar className="w-3.5 h-3.5 text-secondary" />
+          <span className="capitalize">{format(new Date(), "EEEE d MMMM yyyy", { locale: it })}</span>
+        </span>
       </div>
 
-      {/* GRIGLIA BILANCIATA: SCANSIONE + SELEZIONE RAPIDA A SINISTRA (5 COL), SCONTRINO GRANDE A DESTRA (7 COL) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* COLONNA SINISTRA: SCANSIONE + CATALOGO RAPIDO */}
-        <div className="lg:col-span-5 space-y-4">
-          {/* CARD SCANSIONE / RICERCA */}
-          <div className="bg-card rounded-2xl border border-border shadow-sm p-4 space-y-3">
-            <div className="flex items-center gap-2">
-              <div className="w-9 h-9 rounded-xl bg-secondary/15 text-secondary flex items-center justify-center">
-                <Barcode className="w-4 h-4" />
-              </div>
-              <div>
-                <h2 className="font-bold text-sm text-foreground leading-tight">Scansiona o Cerca Prodotto</h2>
-                <p className="text-[11px] text-muted-foreground">Valido sia per vendere che per stornare un reso</p>
-              </div>
+      {/* SCONTRINO GRANDE AL CENTRO PAGINA CON SCANSIONE INTEGRATA */}
+      <div className="bg-card rounded-2xl border-2 border-border shadow-xl overflow-visible">
+        {/* INTESTAZIONE SCONTRINO */}
+        <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white px-5 sm:px-6 py-4 rounded-t-[14px] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center">
+              <Receipt className="w-6 h-6 text-amber-300" />
             </div>
-
-            <form onSubmit={handleBarcodeScan} className="flex gap-2 relative">
-              <div className="relative flex-1">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input
-                  ref={inputRef}
-                  value={barcode}
-                  onChange={e => {
-                    setBarcode(e.target.value);
-                    setShowSuggestions(true);
-                  }}
-                  onFocus={() => setShowSuggestions(true)}
-                  onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
-                  placeholder="Codice a barre, nome o categoria..."
-                  className="pl-10 h-12 rounded-xl text-base bg-background shadow-sm"
-                  autoFocus
-                />
-
-                {showSuggestions && barcode.trim() !== "" && (
-                  <div className="absolute top-full left-0 right-0 mt-2 bg-card border border-border rounded-xl shadow-2xl z-50 overflow-hidden">
-                    {suggestions.length > 0 ? (
-                      <div className="max-h-72 overflow-y-auto">
-                        {suggestions.map(art => {
-                          const qty = Number(art.quantity) || 0;
-                          return (
-                            <div
-                              key={art.id}
-                              onClick={() => {
-                                addToCart(art);
-                                setBarcode("");
-                                setShowSuggestions(false);
-                                inputRef.current?.focus();
-                              }}
-                              className="px-4 py-3 hover:bg-muted cursor-pointer flex items-center justify-between gap-2 border-b border-border/50 last:border-0"
-                            >
-                              <div className="min-w-0">
-                                <p className="font-semibold text-sm truncate">{art.description || art.name}</p>
-                                <div className="flex items-center gap-1.5 mt-0.5 flex-wrap text-xs text-muted-foreground">
-                                  {art.category && (
-                                    <span className={cn("text-[10px] font-bold px-1.5 py-0.2 rounded-full", CATEGORY_COLORS[art.category] || "bg-muted")}>
-                                      {art.category}
-                                    </span>
-                                  )}
-                                  {art.barcode && <span className="font-mono">{art.barcode}</span>}
-                                  <span className={cn("font-semibold", qty > 0 ? "text-emerald-600" : "text-amber-600")}>
-                                    · Giac: {qty} pz{qty <= 0 ? " (solo storno)" : ""}
-                                  </span>
-                                </div>
-                              </div>
-                              <span className="font-extrabold text-base shrink-0">€{(art.sale_price || art.price || 0).toFixed(2)}</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="p-4 text-center text-sm text-muted-foreground">
-                        Nessun articolo trovato per &ldquo;{barcode}&rdquo;
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-              <Button type="submit" className="h-12 px-5 rounded-xl bg-secondary hover:bg-secondary/90 text-secondary-foreground font-bold shadow-sm shrink-0">
-                <Plus className="w-4 h-4 mr-1" /> Aggiungi
-              </Button>
-            </form>
+            <div>
+              <h2 className="font-black text-2xl uppercase tracking-wider leading-none">Scontrino</h2>
+              <p className="text-xs text-slate-300 font-mono mt-1">
+                Cassa 01 · {format(new Date(), "dd/MM/yyyy HH:mm")}
+              </p>
+            </div>
           </div>
 
-          {/* SELEZIONE RAPIDA ARTICOLI */}
-          <div className="bg-card rounded-2xl border border-border shadow-sm p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Package className="w-4 h-4 text-secondary" />
-                <h2 className="font-bold text-sm text-foreground">Selezione Rapida</h2>
-              </div>
-              <span className="text-[11px] text-muted-foreground">Tocca per inserire</span>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {QUICK_CATEGORIES.map(cat => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setQuickCategory(cat)}
-                  className={cn(
-                    "px-2.5 py-1 rounded-full text-xs font-semibold border transition-all",
-                    quickCategory === cat
-                      ? "bg-primary text-primary-foreground border-primary shadow-sm"
-                      : "bg-background text-muted-foreground border-border hover:bg-muted"
-                  )}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2 max-h-[42vh] overflow-y-auto pr-0.5">
-              {quickArticles.length === 0 ? (
-                <p className="col-span-full text-center text-xs text-muted-foreground py-6">
-                  Nessun articolo in questa categoria
-                </p>
-              ) : (
-                quickArticles.map(art => {
-                  const qty = Number(art.quantity) || 0;
-                  return (
-                    <button
-                      key={art.id}
-                      type="button"
-                      onClick={() => addToCart(art)}
-                      className="text-left bg-background hover:bg-muted/70 border border-border hover:border-secondary/50 rounded-xl p-2.5 transition-all flex flex-col justify-between gap-1.5 shadow-sm"
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        {art.category ? (
-                          <span className={cn("text-[10px] font-bold px-1.5 py-0.5 rounded-full", CATEGORY_COLORS[art.category] || "bg-muted text-muted-foreground")}>
-                            {art.category}
-                          </span>
-                        ) : <span />}
-                        <span className={cn("text-[11px] font-bold", qty > 0 ? "text-emerald-600" : "text-amber-600")}>
-                          {qty} pz
-                        </span>
-                      </div>
-                      <p className="font-semibold text-xs text-foreground line-clamp-2 leading-snug">
-                        {art.description || art.name}
-                      </p>
-                      <p className="font-extrabold text-sm text-foreground">
-                        €{(Number(art.sale_price ?? art.price) || 0).toFixed(2)}
-                      </p>
-                    </button>
-                  );
-                })
-              )}
-            </div>
+          <div className="bg-white/10 border border-white/15 rounded-xl px-3.5 py-2 text-right">
+            <p className="text-[10px] uppercase tracking-wider text-slate-300 leading-none">Nel carrello</p>
+            <p className="text-base font-extrabold leading-tight mt-0.5">
+              {cart.length} {cart.length === 1 ? "voce" : "voci"} · {cartPieces} pz
+            </p>
           </div>
         </div>
 
-        {/* COLONNA DESTRA: SCONTRINO GRANDE, ACCOGLIENTE E INTUITIVO (7 COL) */}
-        <div className="lg:col-span-7 bg-card rounded-2xl border-2 border-border shadow-xl overflow-hidden lg:sticky lg:top-20">
-          {/* INTESTAZIONE SCONTRINO */}
-          <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white px-5 py-4 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center">
-                <Receipt className="w-5 h-5 text-amber-300" />
-              </div>
-              <div>
-                <h2 className="font-black text-xl uppercase tracking-wider leading-none">Scontrino</h2>
-                <p className="text-xs text-slate-300 font-mono mt-1">
-                  Cassa 01 · {format(new Date(), "dd/MM/yyyy HH:mm")}
-                </p>
-              </div>
-            </div>
+        {/* SCANSIONE CODICE A BARRE INTEGRATA NELLO SCONTRINO */}
+        <div className="px-5 sm:px-6 py-4 bg-muted/40 border-b border-border">
+          <form onSubmit={handleBarcodeScan} className="flex gap-2.5 relative">
+            <div className="relative flex-1">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
+              <Input
+                ref={inputRef}
+                value={barcode}
+                onChange={e => {
+                  setBarcode(e.target.value);
+                  setShowSuggestions(true);
+                }}
+                onFocus={() => setShowSuggestions(true)}
+                onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
+                placeholder="Scansiona codice a barre o cerca articolo per nome / categoria..."
+                className="pl-11 h-13 sm:h-14 rounded-xl text-base sm:text-lg bg-background shadow-sm"
+                autoFocus
+              />
 
-            <div className="flex items-center gap-2">
-              <div className="bg-white/10 border border-white/15 rounded-xl px-3 py-1.5 text-right">
-                <p className="text-[10px] uppercase tracking-wider text-slate-300 leading-none">Nel carrello</p>
-                <p className="text-sm font-extrabold leading-tight mt-0.5">
-                  {cart.length} {cart.length === 1 ? "voce" : "voci"} · {cartPieces} pz
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* ELENCO ARTICOLI SCONTRINO */}
-          <div className="p-4 sm:p-5 min-h-[340px] max-h-[50vh] overflow-y-auto bg-gradient-to-b from-background/40 to-card">
-            {cart.length === 0 ? (
-              <div className="h-full min-h-[300px] flex flex-col items-center justify-center text-center px-6 py-10">
-                <div className="w-16 h-16 rounded-2xl bg-muted/70 border border-border flex items-center justify-center mb-4">
-                  <ShoppingCart className="w-8 h-8 text-muted-foreground/60" />
-                </div>
-                <p className="font-bold text-lg text-foreground">Scontrino pronto</p>
-                <p className="text-sm text-muted-foreground mt-1 max-w-sm">
-                  Scansiona un codice a barre o tocca un articolo a sinistra. Poi scegli <strong>Contanti</strong>, <strong>Carta / POS</strong> oppure <strong>Storno</strong>.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {cart.map(item => {
-                  const catArt = articleById.get(item.article_id);
-                  const currentStock = Number(catArt?.quantity) || 0;
-                  const exceedsStock = Boolean(catArt && (Number(item.quantity) || 0) > currentStock);
-
-                  return (
-                    <div
-                      key={item.article_id}
-                      className={cn(
-                        "rounded-xl border bg-background p-3.5 sm:p-4 shadow-sm transition-colors",
-                        exceedsStock ? "border-amber-400/70 bg-amber-50/30 dark:bg-amber-950/10" : "border-border hover:border-secondary/40"
-                      )}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <p className="font-bold text-base text-foreground leading-snug">
-                            {item.description}
-                          </p>
-                          <div className="flex items-center gap-2 mt-1 flex-wrap text-xs text-muted-foreground">
-                            {item.category && (
-                              <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full", CATEGORY_COLORS[item.category] || "bg-muted")}>
-                                {item.category}
-                              </span>
-                            )}
-                            {item.barcode && <span className="font-mono">{item.barcode}</span>}
-                            <span className="font-medium text-foreground/80">
-                              €{Number(item.unit_price).toFixed(2)} cad.
-                            </span>
-                            {(Number(item.nec_kg) || 0) > 0 && (
-                              <span className="text-[11px]">
-                                · NEC {((Number(item.nec_kg) || 0) * (Number(item.quantity) || 0)).toFixed(3)} kg
-                              </span>
-                            )}
+              {showSuggestions && barcode.trim() !== "" && (
+                <div className="absolute top-full left-0 right-0 mt-2 bg-card border border-border rounded-xl shadow-2xl z-50 overflow-hidden">
+                  {suggestions.length > 0 ? (
+                    <div className="max-h-72 overflow-y-auto">
+                      {suggestions.map(art => {
+                        const qty = Number(art.quantity) || 0;
+                        return (
+                          <div
+                            key={art.id}
+                            onClick={() => {
+                              addToCart(art);
+                              setBarcode("");
+                              setShowSuggestions(false);
+                              inputRef.current?.focus();
+                            }}
+                            className="px-4 py-3 hover:bg-muted cursor-pointer flex items-center justify-between gap-2 border-b border-border/50 last:border-0"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-semibold text-sm sm:text-base truncate">{art.description || art.name}</p>
+                              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap text-xs text-muted-foreground">
+                                {art.category && (
+                                  <span className={cn("text-[10px] font-bold px-1.5 py-0.2 rounded-full", CATEGORY_COLORS[art.category] || "bg-muted")}>
+                                    {art.category}
+                                  </span>
+                                )}
+                                {art.barcode && <span className="font-mono">{art.barcode}</span>}
+                                <span className={cn("font-semibold", qty > 0 ? "text-emerald-600" : "text-amber-600")}>
+                                  · Giac: {qty} pz{qty <= 0 ? " (solo storno)" : ""}
+                                </span>
+                              </div>
+                            </div>
+                            <span className="font-extrabold text-base sm:text-lg shrink-0">€{(art.sale_price || art.price || 0).toFixed(2)}</span>
                           </div>
-                          {exceedsStock && (
-                            <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 mt-1">
-                              Giacenza attuale: {currentStock} pz — pronto per Storno / Reso
-                            </p>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="p-4 text-center text-sm text-muted-foreground">
+                      Nessun articolo trovato per &ldquo;{barcode}&rdquo;
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <Button type="submit" className="h-13 sm:h-14 px-5 sm:px-7 rounded-xl bg-secondary hover:bg-secondary/90 text-secondary-foreground font-bold text-base shadow-sm shrink-0">
+              <Plus className="w-5 h-5 sm:mr-1" />
+              <span className="hidden sm:inline">Aggiungi</span>
+            </Button>
+          </form>
+        </div>
+
+        {/* ELENCO ARTICOLI SCONTRINO */}
+        <div className="p-5 sm:p-6 min-h-[320px] max-h-[52vh] overflow-y-auto bg-gradient-to-b from-background/40 to-card">
+          {cart.length === 0 ? (
+            <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center px-6 py-8">
+              <div className="w-16 h-16 rounded-2xl bg-muted/70 border border-border flex items-center justify-center mb-4">
+                <ShoppingCart className="w-8 h-8 text-muted-foreground/60" />
+              </div>
+              <p className="font-bold text-lg text-foreground">Scontrino pronto</p>
+              <p className="text-sm text-muted-foreground mt-1 max-w-md">
+                Scansiona un codice a barre o cerca un articolo nella barra qui sopra. Poi scegli <strong>Contanti</strong>, <strong>Carta / POS</strong> oppure <strong>Storno</strong>.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {cart.map(item => {
+                const catArt = articleById.get(item.article_id);
+                const currentStock = Number(catArt?.quantity) || 0;
+                const exceedsStock = Boolean(catArt && (Number(item.quantity) || 0) > currentStock);
+
+                return (
+                  <div
+                    key={item.article_id}
+                    className={cn(
+                      "rounded-xl border bg-background p-4 shadow-sm transition-colors",
+                      exceedsStock ? "border-amber-400/70 bg-amber-50/30 dark:bg-amber-950/10" : "border-border hover:border-secondary/40"
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-bold text-base sm:text-lg text-foreground leading-snug">
+                          {item.description}
+                        </p>
+                        <div className="flex items-center gap-2 mt-1 flex-wrap text-xs text-muted-foreground">
+                          {item.category && (
+                            <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full", CATEGORY_COLORS[item.category] || "bg-muted")}>
+                              {item.category}
+                            </span>
+                          )}
+                          {item.barcode && <span className="font-mono">{item.barcode}</span>}
+                          <span className="font-medium text-foreground/80">
+                            €{Number(item.unit_price).toFixed(2)} cad.
+                          </span>
+                          {(Number(item.nec_kg) || 0) > 0 && (
+                            <span className="text-[11px]">
+                              · NEC {((Number(item.nec_kg) || 0) * (Number(item.quantity) || 0)).toFixed(3)} kg
+                            </span>
                           )}
                         </div>
+                        {exceedsStock && (
+                          <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 mt-1">
+                            Giacenza attuale: {currentStock} pz — pronto per Storno / Reso
+                          </p>
+                        )}
+                      </div>
 
+                      <button
+                        type="button"
+                        onClick={() => removeItem(item.article_id)}
+                        className="p-2 rounded-xl hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors shrink-0"
+                        title="Rimuovi dallo scontrino"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 mt-3 pt-2.5 border-t border-dashed border-border">
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => removeItem(item.article_id)}
-                          className="p-2 rounded-xl hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors shrink-0"
-                          title="Rimuovi dallo scontrino"
+                          onClick={() => updateQuantity(item.article_id, -1)}
+                          className="w-10 h-10 rounded-xl bg-muted hover:bg-destructive/15 hover:text-destructive flex items-center justify-center transition-colors font-bold"
+                          aria-label="Diminuisci quantità"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Minus className="w-4 h-4" />
+                        </button>
+                        <span className="font-black text-xl w-11 text-center tabular-nums">
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateQuantity(item.article_id, 1)}
+                          className="w-10 h-10 rounded-xl bg-muted hover:bg-secondary/20 hover:text-secondary flex items-center justify-center transition-colors font-bold"
+                          aria-label="Aumenta quantità"
+                        >
+                          <Plus className="w-4 h-4" />
                         </button>
                       </div>
 
-                      <div className="flex items-center justify-between gap-3 mt-3 pt-2.5 border-t border-dashed border-border">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => updateQuantity(item.article_id, -1)}
-                            className="w-9 h-9 rounded-xl bg-muted hover:bg-destructive/15 hover:text-destructive flex items-center justify-center transition-colors font-bold"
-                            aria-label="Diminuisci quantità"
-                          >
-                            <Minus className="w-4 h-4" />
-                          </button>
-                          <span className="font-black text-lg w-10 text-center tabular-nums">
-                            {item.quantity}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => updateQuantity(item.article_id, 1)}
-                            className="w-9 h-9 rounded-xl bg-muted hover:bg-secondary/20 hover:text-secondary flex items-center justify-center transition-colors font-bold"
-                            aria-label="Aumenta quantità"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        <div className="text-right">
-                          <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Subtotale riga</p>
-                          <p className="font-black text-xl tabular-nums text-foreground">
-                            €{Number(item.total).toFixed(2)}
-                          </p>
-                        </div>
+                      <div className="text-right">
+                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Subtotale riga</p>
+                        <p className="font-black text-2xl tabular-nums text-foreground">
+                          €{Number(item.total).toFixed(2)}
+                        </p>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* RIEPILOGO TOTALI E PULSANTI (CONTANTI · CARTA/POS · STORNO) */}
+        <div className="p-5 sm:p-6 bg-muted/35 border-t border-border rounded-b-[14px] space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-sm">
+            <div className="bg-background rounded-xl border border-border px-3.5 py-2.5 flex sm:flex-col justify-between">
+              <span className="text-xs text-muted-foreground">Subtotale lordo</span>
+              <span className="font-bold font-mono text-base">€{rawTotal.toFixed(2)}</span>
+            </div>
+            <div className="bg-background rounded-xl border border-border px-3.5 py-2 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-muted-foreground">Sconto (€)</span>
+              <Input
+                type="number"
+                value={discount === 0 ? "" : discount}
+                onChange={e => setDiscount(Math.max(0, Number(e.target.value) || 0))}
+                placeholder="0.00"
+                min="0"
+                max={rawTotal}
+                step="0.5"
+                className="w-24 h-8 text-right bg-card border-border font-mono text-sm font-bold rounded-lg"
+              />
+            </div>
+            <div className="bg-background rounded-xl border border-border px-3.5 py-2.5 flex sm:flex-col justify-between">
+              <span className="text-xs text-muted-foreground">IVA compresa</span>
+              <span className="font-bold font-mono text-base">€{vatTotal.toFixed(2)}</span>
+            </div>
           </div>
 
-          {/* RIEPILOGO TOTALI E PULSANTI (CONTANTI · CARTA/POS · STORNO) */}
-          <div className="p-4 sm:p-5 bg-muted/35 border-t border-border space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-sm">
-              <div className="bg-background rounded-xl border border-border px-3.5 py-2.5 flex sm:flex-col justify-between">
-                <span className="text-xs text-muted-foreground">Subtotale lordo</span>
-                <span className="font-bold font-mono text-base">€{rawTotal.toFixed(2)}</span>
-              </div>
-              <div className="bg-background rounded-xl border border-border px-3.5 py-2 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-muted-foreground">Sconto (€)</span>
-                <Input
-                  type="number"
-                  value={discount === 0 ? "" : discount}
-                  onChange={e => setDiscount(Math.max(0, Number(e.target.value) || 0))}
-                  placeholder="0.00"
-                  min="0"
-                  max={rawTotal}
-                  step="0.5"
-                  className="w-24 h-8 text-right bg-card border-border font-mono text-sm font-bold rounded-lg"
-                />
-              </div>
-              <div className="bg-background rounded-xl border border-border px-3.5 py-2.5 flex sm:flex-col justify-between">
-                <span className="text-xs text-muted-foreground">IVA compresa</span>
-                <span className="font-bold font-mono text-base">€{vatTotal.toFixed(2)}</span>
-              </div>
-            </div>
-
-            {/* BOX TOTALE */}
-            <div className="bg-card rounded-2xl border-2 border-border px-5 py-4 flex items-center justify-between shadow-sm">
-              <div>
-                <span className="font-extrabold uppercase tracking-wider text-sm text-muted-foreground block">
-                  Totale
-                </span>
-                {discount > 0 && (
-                  <span className="text-xs text-emerald-600 font-semibold block">
-                    Sconto applicato: −€{Number(discount).toFixed(2)}
-                  </span>
-                )}
-                {cartNecTotal > 0 && (
-                  <span className="text-[11px] text-muted-foreground block mt-0.5">
-                    NEC scontrino: {cartNecTotal.toFixed(3)} kg
-                  </span>
-                )}
-              </div>
-              <span className="font-black text-4xl sm:text-5xl tracking-tight tabular-nums text-foreground">
-                €{total.toFixed(2)}
+          {/* BOX TOTALE */}
+          <div className="bg-card rounded-2xl border-2 border-border px-5 py-4 flex items-center justify-between shadow-sm">
+            <div>
+              <span className="font-extrabold uppercase tracking-wider text-sm text-muted-foreground block">
+                Totale
               </span>
+              {discount > 0 && (
+                <span className="text-xs text-emerald-600 font-semibold block">
+                  Sconto applicato: −€{Number(discount).toFixed(2)}
+                </span>
+              )}
+              {cartNecTotal > 0 && (
+                <span className="text-[11px] text-muted-foreground block mt-0.5">
+                  NEC scontrino: {cartNecTotal.toFixed(3)} kg
+                </span>
+              )}
             </div>
+            <span className="font-black text-4xl sm:text-5xl tracking-tight tabular-nums text-foreground">
+              €{total.toFixed(2)}
+            </span>
+          </div>
 
-            {/* PULSANTI DI PAGAMENTO: CONTANTI & CARTA / POS */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Button
-                type="button"
-                onClick={() => closeSale("contanti")}
-                disabled={cart.length === 0 || Boolean(closingMethod)}
-                className="h-16 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg flex items-center justify-center gap-3 transition-all"
-              >
-                {closingMethod === "contanti" ? (
-                  <div className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                ) : (
-                  <>
-                    <Banknote className="w-7 h-7 shrink-0" />
-                    <div className="text-left leading-tight">
-                      <span className="block font-black text-lg tracking-wide">CONTANTI</span>
-                      <span className="block text-[11px] font-medium text-emerald-100">Registra e scarica</span>
-                    </div>
-                  </>
-                )}
-              </Button>
-
-              <Button
-                type="button"
-                onClick={() => closeSale("pos")}
-                disabled={cart.length === 0 || Boolean(closingMethod)}
-                className="h-16 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white shadow-lg flex items-center justify-center gap-3 transition-all"
-              >
-                {closingMethod === "pos" ? (
-                  <div className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                ) : (
-                  <>
-                    <CreditCard className="w-7 h-7 shrink-0" />
-                    <div className="text-left leading-tight">
-                      <span className="block font-black text-lg tracking-wide">CARTA / POS</span>
-                      <span className="block text-[11px] font-medium text-blue-100">Registra e scarica</span>
-                    </div>
-                  </>
-                )}
-              </Button>
-            </div>
-
-            {/* TASTO STORNO / RESO INTEGRATO NELLO SCONTRINO */}
+          {/* PULSANTI DI PAGAMENTO: CONTANTI & CARTA / POS */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Button
               type="button"
-              onClick={() => setShowStornoModal(true)}
+              onClick={() => closeSale("contanti")}
               disabled={cart.length === 0 || Boolean(closingMethod)}
-              className="w-full h-14 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white shadow-md flex items-center justify-center gap-3 transition-all"
+              className="h-16 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg flex items-center justify-center gap-3 transition-all"
             >
-              <RotateCcw className="w-6 h-6 shrink-0" />
-              <div className="text-left leading-tight">
-                <span className="block font-black text-base tracking-wide">STORNO / RESO MERCE</span>
-                <span className="block text-[11px] font-medium text-amber-50">
-                  Ricarica giacenza (+{cartPieces} pz) e NEC (+{cartNecTotal.toFixed(3)} kg) · Salva in Ricerca
-                </span>
-              </div>
+              {closingMethod === "contanti" ? (
+                <div className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              ) : (
+                <>
+                  <Banknote className="w-7 h-7 shrink-0" />
+                  <div className="text-left leading-tight">
+                    <span className="block font-black text-lg tracking-wide">CONTANTI</span>
+                    <span className="block text-[11px] font-medium text-emerald-100">Registra e scarica</span>
+                  </div>
+                </>
+              )}
             </Button>
 
-            {cart.length > 0 && (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={Boolean(closingMethod)}
-                className="w-full h-10 rounded-xl text-destructive hover:bg-destructive/10 hover:text-destructive font-semibold text-sm"
-                onClick={() => {
-                  if (window.confirm("Svuotare lo scontrino?")) {
-                    setCart([]);
-                    setDiscount(0);
-                  }
-                }}
-              >
-                <XCircle className="w-4 h-4 mr-1.5" />
-                Annulla e svuota scontrino
-              </Button>
-            )}
+            <Button
+              type="button"
+              onClick={() => closeSale("pos")}
+              disabled={cart.length === 0 || Boolean(closingMethod)}
+              className="h-16 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white shadow-lg flex items-center justify-center gap-3 transition-all"
+            >
+              {closingMethod === "pos" ? (
+                <div className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              ) : (
+                <>
+                  <CreditCard className="w-7 h-7 shrink-0" />
+                  <div className="text-left leading-tight">
+                    <span className="block font-black text-lg tracking-wide">CARTA / POS</span>
+                    <span className="block text-[11px] font-medium text-blue-100">Registra e scarica</span>
+                  </div>
+                </>
+              )}
+            </Button>
           </div>
+
+          {/* TASTO STORNO / RESO INTEGRATO NELLO SCONTRINO */}
+          <Button
+            type="button"
+            onClick={() => setShowStornoModal(true)}
+            disabled={cart.length === 0 || Boolean(closingMethod)}
+            className="w-full h-14 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white shadow-md flex items-center justify-center gap-3 transition-all"
+          >
+            <RotateCcw className="w-6 h-6 shrink-0" />
+            <div className="text-left leading-tight">
+              <span className="block font-black text-base tracking-wide">STORNO / RESO MERCE</span>
+              <span className="block text-[11px] font-medium text-amber-50">
+                Ricarica giacenza (+{cartPieces} pz) e NEC (+{cartNecTotal.toFixed(3)} kg) · Salva in Ricerca
+              </span>
+            </div>
+          </Button>
+
+          {cart.length > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={Boolean(closingMethod)}
+              className="w-full h-10 rounded-xl text-destructive hover:bg-destructive/10 hover:text-destructive font-semibold text-sm"
+              onClick={() => {
+                if (window.confirm("Svuotare lo scontrino?")) {
+                  setCart([]);
+                  setDiscount(0);
+                }
+              }}
+            >
+              <XCircle className="w-4 h-4 mr-1.5" />
+              Annulla e svuota scontrino
+            </Button>
+          )}
         </div>
+      </div>
+
+      {/* ULTIME 5 VENDITE EFFETTUATE SOTTO LO SCONTRINO */}
+      <div className="bg-card rounded-2xl border border-border shadow-sm overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-border bg-muted/30 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <HistoryIcon className="w-4 h-4 text-secondary" />
+            <h2 className="font-bold text-sm uppercase tracking-wider text-foreground">
+              Ultime 5 Vendite Effettuate
+            </h2>
+          </div>
+          <span className="text-xs text-muted-foreground">
+            {recentSales.length} {recentSales.length === 1 ? "vendita" : "vendite"}
+          </span>
+        </div>
+
+        {recentSales.length === 0 ? (
+          <p className="text-center text-sm text-muted-foreground py-8">
+            Nessuna vendita registrata finora
+          </p>
+        ) : (
+          <div className="divide-y divide-border">
+            {recentSales.map(sale => {
+              const isOpen = expandedSaleId === sale.id;
+              const pm = (sale.payment_method || "").toLowerCase();
+              const isPos = pm === "pos" || pm === "carta";
+              const isCash = pm === "contanti" || pm === "cash";
+
+              return (
+                <div key={sale.id}>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedSaleId(isOpen ? null : sale.id)}
+                    className="w-full px-5 py-3.5 text-left hover:bg-muted/40 transition-colors flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-sm text-foreground">
+                          Vendita #{sale.sale_number || "—"}
+                        </span>
+                        {isPos && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 border border-blue-200">
+                            <CreditCard className="w-3 h-3" /> Carta / POS
+                          </span>
+                        )}
+                        {isCash && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
+                            <Banknote className="w-3 h-3" /> Contanti
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {safeFormatDate(sale.closed_at || sale.created_date)} · {(sale.items || []).length} {(sale.items || []).length === 1 ? "articolo" : "articoli"}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="font-extrabold text-base tabular-nums text-foreground">
+                        €{(Number(sale.total) || 0).toFixed(2)}
+                      </span>
+                      {isOpen ? (
+                        <ChevronUp className="w-4 h-4 text-muted-foreground" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-muted-foreground" />
+                      )}
+                    </div>
+                  </button>
+
+                  {isOpen && (
+                    <div className="px-5 pb-4 pt-2 bg-muted/20 border-t border-border/60 space-y-1.5">
+                      {(sale.items || []).map((it, idx) => (
+                        <div key={idx} className="flex items-center justify-between text-xs sm:text-sm">
+                          <span className="text-foreground truncate pr-3">
+                            <strong className="mr-1.5">{it.quantity}×</strong>
+                            {it.description}
+                          </span>
+                          <span className="font-semibold tabular-nums shrink-0">
+                            €{(Number(it.total) || 0).toFixed(2)}
+                          </span>
+                        </div>
+                      ))}
+                      {Number(sale.discount) > 0 && (
+                        <div className="flex justify-between text-xs text-emerald-700 pt-1 border-t border-border/60">
+                          <span>Sconto applicato</span>
+                          <span>−€{Number(sale.discount).toFixed(2)}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* MODALE CONFERMA STORNO */}
@@ -812,7 +823,6 @@ export default function PointOfSale() {
             </div>
 
             <div className="p-5 space-y-4">
-              {/* Riepilogo ricarica */}
               <div className="rounded-xl border border-amber-500/30 bg-amber-50/50 dark:bg-amber-950/20 p-3.5 space-y-1.5 text-sm">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Pezzi ricaricati in giacenza:</span>
@@ -830,7 +840,6 @@ export default function PointOfSale() {
                 </div>
               </div>
 
-              {/* Campi opzionali */}
               <div className="space-y-3">
                 <div className="space-y-1">
                   <Label className="text-xs">Motivo dello storno</Label>
