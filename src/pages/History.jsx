@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { base44 } from "@/api/base44Client";
 import {
   History as HistoryIcon, ShoppingCart, Truck, ChevronDown, ChevronUp,
-  Trash2, Edit, Users, ScrollText, Search, FileText, PackagePlus, Printer, Mail, FileDown
+  Trash2, Edit, ScrollText, Search, FileText, PackagePlus, Printer, Mail, FileDown
 } from "lucide-react";
 import ContractEditModal from "../components/ContractEditModal";
 import ContractEmailModal from "../components/ContractEmailModal";
@@ -17,6 +17,8 @@ import { it } from "date-fns/locale";
 import SaleEditModal from "../components/SaleEditModal";
 import PurchaseEditModal from "../components/PurchaseEditModal";
 import DDTEditModal from "../components/DDTEditModal";
+import ArticleForm from "../components/ArticleForm";
+import AdvancedHistorySearch from "../components/AdvancedHistorySearch";
 
 const LOGO = "/logo.png?v=2";
 const years = Array.from({ length: 2036 - 2019 }, (_, i) => String(2020 + i));
@@ -270,13 +272,16 @@ export default function History() {
   const [purchases, setPurchases] = useState([]);
   const [allArticles, setAllArticles] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
+  const [customers, setCustomers] = useState([]);
   const [contracts, setContracts] = useState([]);
   const [ddts, setDdts] = useState([]);
+  const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editingSale, setEditingSale] = useState(null);
   const [editingPurchase, setEditingPurchase] = useState(null);
   const [editingDdt, setEditingDdt] = useState(null);
   const [editingContract, setEditingContract] = useState(null);
+  const [editingArticle, setEditingArticle] = useState(null);
   const [printingDoc, setPrintingDoc] = useState(null); // { kind: "ddt" | "purchase" | "sale", data }
   const [contractEmailModal, setContractEmailModal] = useState(null);
 
@@ -327,8 +332,6 @@ export default function History() {
   // Contract search filters
   const [cSearch, setCSearch] = useState("");
   const [cDay, setCDay] = useState(""); const [cMonth, setCMonth] = useState("all"); const [cYear, setCYear] = useState("all");
-  // Universal search
-  const [globalSearch, setGlobalSearch] = useState("");
 
   // Sale filters
   const [sSearch, setSSearch] = useState("");
@@ -342,15 +345,18 @@ export default function History() {
 
   const loadData = async () => {
     setLoading(true);
-    const [s, p, arts, sups, conts, docs] = await Promise.all([
-      base44.entities.Sale.filter({ status: "closed" }, "-created_date", 500),
-      base44.entities.Purchase.list("-created_date", 500),
-      base44.entities.Article.list("-updated_date", 500),
-      base44.entities.Supplier.list(),
-      base44.entities.Contract.list("-created_date", 500),
-      base44.entities.Document.filter({ type: "ddt" }, "-created_date", 500),
+    const [s, p, arts, sups, custs, conts, docs, invs] = await Promise.all([
+      base44.entities.Sale.filter({ status: "closed" }, "-created_date", 5000),
+      base44.entities.Purchase.list("-created_date", 5000),
+      base44.entities.Article.list("-updated_date", 5000),
+      base44.entities.Supplier.list("-created_date", 5000),
+      base44.entities.Customer.list("-created_date", 5000),
+      base44.entities.Contract.list("-created_date", 5000),
+      base44.entities.Document.filter({ type: "ddt" }, "-created_date", 5000),
+      base44.entities.Document.filter({ type: "fattura" }, "-created_date", 5000),
     ]);
-    setSales(s); setPurchases(p); setAllArticles(arts); setSuppliers(sups); setContracts(conts); setDdts(docs);
+    setSales(s); setPurchases(p); setAllArticles(arts); setSuppliers(sups);
+    setCustomers(custs); setContracts(conts); setDdts(docs); setInvoices(invs);
     setLoading(false);
   };
 
@@ -527,35 +533,6 @@ export default function History() {
       (c.contract_number || "").toLowerCase().includes(cSearch.toLowerCase()) ||
       (c.event_location || "").toLowerCase().includes(cSearch.toLowerCase());
   });
-
-  // Universal search across all entities
-  const q = globalSearch.toLowerCase().trim();
-  const globalResults = q ? [
-    ...sales.filter(s =>
-      String(s.sale_number || "").toLowerCase().includes(q) ||
-      (s.items || []).some(i => (i.description || "").toLowerCase().includes(q) || (i.barcode || "").toLowerCase().includes(q))
-    ).map(s => ({ ...s, _type: "sale" })),
-    ...purchases.filter(p =>
-      (p.supplier_name || "").toLowerCase().includes(q) ||
-      (p.invoice_number || "").toLowerCase().includes(q) ||
-      (p.items || []).some(i => (i.description || "").toLowerCase().includes(q) || (i.barcode || "").toLowerCase().includes(q))
-    ).map(p => ({ ...p, _type: "purchase" })),
-    ...ddts.filter(d =>
-      (d.customer?.name || "").toLowerCase().includes(q) ||
-      String(d.docNumber || "").toLowerCase().includes(q) ||
-      (d.items || []).some(i => (i.description || "").toLowerCase().includes(q) || (i.barcode || "").toLowerCase().includes(q))
-    ).map(d => ({ ...d, _type: "ddt" })),
-    ...contracts.filter(c =>
-      (c.customer_name || "").toLowerCase().includes(q) ||
-      (c.contract_number || "").toLowerCase().includes(q) ||
-      (c.event_location || "").toLowerCase().includes(q)
-    ).map(c => ({ ...c, _type: "contract" })),
-    ...suppliers.filter(s =>
-      (s.name || "").toLowerCase().includes(q) ||
-      (s.company || "").toLowerCase().includes(q) ||
-      (s.city || "").toLowerCase().includes(q)
-    ).map(s => ({ ...s, _type: "supplier" })),
-  ] : [];
 
   if (loading) return (
     <div className="flex justify-center py-12">
@@ -747,7 +724,7 @@ export default function History() {
           <TabsTrigger value="purchases" className="rounded-lg text-xs"><PackagePlus className="w-3 h-3 mr-1" />Acquisti</TabsTrigger>
           <TabsTrigger value="ddts" className="rounded-lg text-xs"><Truck className="w-3 h-3 mr-1" />DDT</TabsTrigger>
           <TabsTrigger value="contracts" className="rounded-lg text-xs"><ScrollText className="w-3 h-3 mr-1" />Contratti</TabsTrigger>
-          <TabsTrigger value="search" className="rounded-lg text-xs"><Users className="w-3 h-3 mr-1" />Ricerca</TabsTrigger>
+          <TabsTrigger value="search" className="rounded-lg text-xs"><Search className="w-3 h-3 mr-1" />Ricerca</TabsTrigger>
         </TabsList>
 
         {/* VENDITE */}
@@ -858,99 +835,38 @@ export default function History() {
           ))}
         </TabsContent>
 
-        {/* RICERCA UNIVERSALE */}
-        <TabsContent value="search" className="space-y-3 mt-4">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input
-              value={globalSearch}
-              onChange={e => setGlobalSearch(e.target.value)}
-              placeholder="Cerca in vendite, acquisti, DDT, contratti, fornitori..."
-              className="pl-9 rounded-xl h-12 text-base"
-            />
-          </div>
-
-          {!globalSearch && (
-            <p className="text-center text-muted-foreground py-8 text-sm">Digita per cercare in tutti i dati</p>
-          )}
-
-          {globalSearch && globalResults.length === 0 && (
-            <p className="text-center text-muted-foreground py-8">Nessun risultato trovato</p>
-          )}
-
-          {globalResults.length > 0 && (
-            <div className="text-xs text-muted-foreground px-1">{globalResults.length} risultati</div>
-          )}
-
-          {globalResults.map((item) => {
-            if (item._type === "sale") return (
-              <SaleCard
-                key={`sale-${item.id}`}
-                sale={item}
-                onDelete={handleDeleteSale}
-                onEdit={setEditingSale}
-                onPrint={(s) => { setPrintingDoc({ kind: "sale", data: s }); window.scrollTo({ top: 0, behavior: "smooth" }); }}
-              />
-            );
-            if (item._type === "purchase") return (
-              <PurchaseCard
-                key={`pur-${item.id}`}
-                purchase={item}
-                onDelete={handleDeletePurchase}
-                onEdit={setEditingPurchase}
-                onPrint={(pur) => { setPrintingDoc({ kind: "purchase", data: pur }); window.scrollTo({ top: 0, behavior: "smooth" }); }}
-              />
-            );
-            if (item._type === "ddt") return (
-              <DdtCard
-                key={`ddt-${item.id}`}
-                ddt={item}
-                onDelete={handleDeleteDdt}
-                onEdit={setEditingDdt}
-                onEmitInvoice={handleEmitInvoiceForDdt}
-                onEmitReceipt={handleEmitReceiptForDdt}
-                onPrint={(d) => { setPrintingDoc({ kind: "ddt", data: d }); window.scrollTo({ top: 0, behavior: "smooth" }); }}
-              />
-            );
-            if (item._type === "contract") return (
-              <div key={`con-${item.id}`} className="bg-card rounded-xl border border-border shadow-sm p-4">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <p className="font-semibold">{item.customer_name}</p>
-                    <p className="text-xs text-muted-foreground">N° {item.contract_number || "—"} · {item.contract_date ? safeFormatDate(item.contract_date) : ""}</p>
-                    {item.event_location && <p className="text-xs text-muted-foreground">{item.event_location}</p>}
-                  </div>
-                  <div className="text-right">
-                    <p className="font-bold">€{(Number(item.total) || 0).toFixed(2)}</p>
-                    <p className="text-xs text-muted-foreground">Acc: €{(Number(item.deposit) || 0).toFixed(2)}</p>
-                    <div className="flex gap-1 mt-2 flex-wrap justify-end">
-                      <Button size="sm" variant="outline" onClick={() => handleDownloadContractPdf(item)} title="Scarica PDF a Colori">
-                        <FileDown className="w-3 h-3 mr-1" /> PDF
-                      </Button>
-                      <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => handleSendContractPdfEmail(item)} title="Invia in PDF a Colori via Email">
-                        <Mail className="w-3 h-3 mr-1" /> Invia PDF
-                      </Button>
-                      <Button size="sm" variant="outline" onClick={() => setEditingContract(item)}><Edit className="w-3 h-3" /></Button>
-                      <Button size="sm" variant="destructive" onClick={() => handleDeleteContract(item)}><Trash2 className="w-3 h-3" /></Button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-            if (item._type === "supplier") return (
-              <div key={`sup-${item.id}`} className="bg-card rounded-xl border border-border shadow-sm p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="font-semibold">{item.name}</p>
-                    {item.company && <p className="text-xs text-muted-foreground">{item.company}</p>}
-                    {item.city && <p className="text-xs text-muted-foreground">{item.city} {item.phone ? `· ${item.phone}` : ""}</p>}
-                  </div>
-                  <span className="text-xs bg-muted px-2 py-1 rounded-lg text-muted-foreground">Fornitore</span>
-                </div>
-              </div>
-            );
-            return null;
-          })}
+        {/* RICERCA AVANZATA */}
+        <TabsContent value="search" className="mt-4">
+          <AdvancedHistorySearch
+            articles={allArticles}
+            sales={sales}
+            purchases={purchases}
+            ddts={ddts}
+            invoices={invoices}
+            contracts={contracts}
+            suppliers={suppliers}
+            customers={customers}
+            safeFormatDate={safeFormatDate}
+            SaleCard={SaleCard}
+            PurchaseCard={PurchaseCard}
+            DdtCard={DdtCard}
+            onEditArticle={setEditingArticle}
+            onDeleteSale={handleDeleteSale}
+            onEditSale={setEditingSale}
+            onPrintSale={(s) => { setPrintingDoc({ kind: "sale", data: s }); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+            onDeletePurchase={handleDeletePurchase}
+            onEditPurchase={setEditingPurchase}
+            onPrintPurchase={(pur) => { setPrintingDoc({ kind: "purchase", data: pur }); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+            onDeleteDdt={handleDeleteDdt}
+            onEditDdt={setEditingDdt}
+            onEmitInvoiceForDdt={handleEmitInvoiceForDdt}
+            onEmitReceiptForDdt={handleEmitReceiptForDdt}
+            onPrintDdt={(d) => { setPrintingDoc({ kind: "ddt", data: d }); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+            onDownloadContractPdf={handleDownloadContractPdf}
+            onSendContractPdfEmail={handleSendContractPdfEmail}
+            onEditContract={setEditingContract}
+            onDeleteContract={handleDeleteContract}
+          />
         </TabsContent>
       </Tabs>
 
@@ -987,6 +903,13 @@ export default function History() {
           contract={editingContract}
           onClose={() => setEditingContract(null)}
           onSave={() => { setEditingContract(null); loadData(); }}
+        />
+      )}
+      {editingArticle && (
+        <ArticleForm
+          article={editingArticle}
+          onClose={() => setEditingArticle(null)}
+          onSave={() => { setEditingArticle(null); loadData(); }}
         />
       )}
       {contractEmailModal && (

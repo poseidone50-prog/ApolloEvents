@@ -55,9 +55,14 @@ export default function Dashboard() {
     <div className="space-y-6 pb-20 md:pb-6">
       {/* Hero */}
       <div className="text-center py-6">
-        <img src="/logo.png?v=2" alt="Apollo Events" className="w-36 h-36 rounded-full object-contain mx-auto mb-2 drop-shadow-lg" />
-        <h1 className="text-[#ec0e0e] text-3xl font-extrabold tracking-tight">Apollo Events</h1>
-        <p className="text-muted-foreground mt-1">Gestione Magazzino Pirotecnico</p>
+        <img
+          src="/logo.png?v=2"
+          alt="Apollo Events"
+          className="w-52 h-52 sm:w-64 sm:h-64 rounded-full object-contain mx-auto mb-4 drop-shadow-[0_10px_24px_rgba(180,115,15,0.35)]"
+        />
+        <h1 className="apollo-gold-title text-3xl sm:text-4xl leading-tight">
+          Apollo Events
+        </h1>
       </div>
 
       {/* Date */}
