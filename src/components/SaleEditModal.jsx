@@ -1,12 +1,13 @@
 import { useState, useRef } from "react";
 import { base44 } from "@/api/base44Client";
-import { X, Plus, Minus, Trash2, Check, Search, Printer } from "lucide-react";
+import { X, Plus, Minus, Trash2, Check, Search, Printer, CreditCard, Banknote } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 
 export default function SaleEditModal({ sale, articles, onClose, onSave, onPreview }) {
   const [items, setItems] = useState(sale.items ? sale.items.map(i => ({ ...i })) : []);
+  const [paymentMethod, setPaymentMethod] = useState(sale.payment_method || "");
   const [barcode, setBarcode] = useState("");
   const [saving, setSaving] = useState(false);
   const inputRef = useRef(null);
@@ -115,6 +116,7 @@ export default function SaleEditModal({ sale, articles, onClose, onSave, onPrevi
         subtotal,
         vat_total: vatTotal,
         total: subtotal,
+        ...(paymentMethod ? { payment_method: paymentMethod } : {}),
       });
       toast.success("Vendita e giacenze aggiornate!");
       onSave();
@@ -146,7 +148,7 @@ export default function SaleEditModal({ sale, articles, onClose, onSave, onPrevi
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => onPreview({ ...sale, items, subtotal, vat_total: vatTotal, total: subtotal })}
+                onClick={() => onPreview({ ...sale, items, subtotal, vat_total: vatTotal, total: subtotal, payment_method: paymentMethod || sale.payment_method })}
                 className="rounded-xl font-bold"
               >
                 <Printer className="w-4 h-4 mr-1" /> Stampa
@@ -165,6 +167,27 @@ export default function SaleEditModal({ sale, articles, onClose, onSave, onPrevi
           </div>
         </div>
         <div className="p-4 space-y-4">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-muted-foreground">Pagamento:</span>
+            <Button
+              type="button"
+              size="sm"
+              variant={paymentMethod === "contanti" ? "default" : "outline"}
+              onClick={() => setPaymentMethod("contanti")}
+              className={paymentMethod === "contanti" ? "rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white h-8 text-xs" : "rounded-xl h-8 text-xs"}
+            >
+              <Banknote className="w-3.5 h-3.5 mr-1" /> Contanti
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={paymentMethod === "pos" ? "default" : "outline"}
+              onClick={() => setPaymentMethod("pos")}
+              className={paymentMethod === "pos" ? "rounded-xl bg-blue-600 hover:bg-blue-700 text-white h-8 text-xs" : "rounded-xl h-8 text-xs"}
+            >
+              <CreditCard className="w-3.5 h-3.5 mr-1" /> Carta / POS
+            </Button>
+          </div>
           <form onSubmit={addItem} className="flex gap-2">
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />

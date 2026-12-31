@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { base44 } from "@/api/base44Client";
 import {
   History as HistoryIcon, ShoppingCart, Truck, ChevronDown, ChevronUp,
-  Trash2, Edit, ScrollText, Search, FileText, PackagePlus, Printer, Mail, FileDown
+  Trash2, Edit, ScrollText, Search, FileText, PackagePlus, Printer, Mail, FileDown,
+  CreditCard, Banknote
 } from "lucide-react";
 import ContractEditModal from "../components/ContractEditModal";
 import ContractEmailModal from "../components/ContractEmailModal";
@@ -77,15 +78,30 @@ function filterByDate(items, dateField, day, month, year) {
 
 function SaleCard({ sale, onDelete, onEdit, onPrint }) {
   const [open, setOpen] = useState(false);
+  const pm = (sale.payment_method || "").toLowerCase();
+  const isPos = pm === "pos" || pm === "carta";
+  const isCash = pm === "contanti" || pm === "cash";
   return (
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
       <button onClick={() => setOpen(!open)} className="w-full p-4 text-left">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="font-semibold">Vendita #{sale.sale_number}</p>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <p className="font-semibold">Vendita #{sale.sale_number}</p>
+              {isPos && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 border border-blue-200">
+                  <CreditCard className="w-3 h-3" /> Carta / POS
+                </span>
+              )}
+              {isCash && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
+                  <Banknote className="w-3 h-3" /> Contanti
+                </span>
+              )}
+            </div>
             <p className="text-xs text-muted-foreground">{safeFormatDate(sale.closed_at || sale.created_date, "dd/MM/yyyy HH:mm")} · {(sale.items || []).length} articoli</p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <span className="font-bold">€{(Number(sale.total) || 0).toFixed(2)}</span>
             {open ? <ChevronUp className="w-4 h-4 text-muted-foreground" /> : <ChevronDown className="w-4 h-4 text-muted-foreground" />}
           </div>
@@ -406,6 +422,7 @@ export default function History() {
 
   // Sale filters
   const [sSearch, setSSearch] = useState("");
+  const [sPayment, setSPayment] = useState("all");
   const [sDay, setSDay] = useState(""); const [sMonth, setSMonth] = useState("all"); const [sYear, setSYear] = useState("all");
   // Purchase filters
   const [pSearch, setPSearch] = useState("");
@@ -595,9 +612,15 @@ export default function History() {
   };
 
   const filteredSales = filterByDate(sales, "closed_at", sDay, sMonth, sYear).filter(s => {
+    const pm = (s.payment_method || "").toLowerCase();
+    if (sPayment === "pos" && pm !== "pos" && pm !== "carta") return false;
+    if (sPayment === "contanti" && pm !== "contanti" && pm !== "cash") return false;
+    if (sPayment === "unspecified" && pm) return false;
     if (!sSearch) return true;
     const q = sSearch.toLowerCase();
+    const pmText = pm === "pos" || pm === "carta" ? "carta pos" : pm === "contanti" || pm === "cash" ? "contanti" : "";
     return String(s.sale_number || "").toLowerCase().includes(q) ||
+           pmText.includes(q) ||
            (s.items || []).some(i => (i.description || "").toLowerCase().includes(q) || (i.barcode || "").toLowerCase().includes(q));
   });
   const filteredPurchases = filterByDate(purchases, "created_date", pDay, pMonth, pYear).filter(p => {
@@ -686,6 +709,13 @@ export default function History() {
               </p>
             </div>
           </div>
+
+          {isSale && data.payment_method && (
+            <div className="mb-4 text-sm border border-gray-200 rounded-xl p-3">
+              <span className="font-semibold">Metodo di Pagamento:</span>{" "}
+              {data.payment_method === "pos" || data.payment_method === "carta" ? "Carta / POS" : "Contanti"}
+            </div>
+          )}
 
           {isReturn && (data.reason || data.reference) && (
             <div className="grid grid-cols-2 gap-4 mb-4 text-sm border border-gray-200 rounded-xl p-3">
@@ -826,14 +856,35 @@ export default function History() {
 
         {/* VENDITE */}
         <TabsContent value="sales" className="space-y-3 mt-4">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input value={sSearch} onChange={e => setSSearch(e.target.value)} placeholder="Cerca in vendite (N° ricevuta, articolo, barcode...)" className="pl-9 rounded-xl h-11 bg-background" />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="relative sm:col-span-2">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+              <Input value={sSearch} onChange={e => setSSearch(e.target.value)} placeholder="Cerca in vendite (N° ricevuta, articolo, barcode, POS, contanti...)" className="pl-9 rounded-xl h-11 bg-background" />
+            </div>
+            <Select value={sPayment} onValueChange={setSPayment}>
+              <SelectTrigger className="rounded-xl h-11 bg-background">
+                <SelectValue placeholder="Pagamento" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Tutti i pagamenti</SelectItem>
+                <SelectItem value="contanti">Solo Contanti</SelectItem>
+                <SelectItem value="pos">Solo Carta / POS</SelectItem>
+                <SelectItem value="unspecified">Non specificato</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <DateFilters day={sDay} month={sMonth} year={sYear} setDay={setSDay} setMonth={setSMonth} setYear={setSYear} />
-          <div className="bg-card rounded-xl p-3 border border-border flex justify-between text-sm">
+          <div className="bg-card rounded-xl p-3 border border-border flex flex-wrap justify-between gap-2 text-sm">
             <span className="text-muted-foreground">{filteredSales.length} vendite</span>
-            <span className="font-bold">Totale: €{filteredSales.reduce((s, v) => s + (Number(v.total) || 0), 0).toFixed(2)}</span>
+            <div className="flex flex-wrap gap-3 items-center">
+              <span className="text-xs text-emerald-700 font-semibold">
+                Contanti: €{filteredSales.filter(v => ["contanti", "cash"].includes((v.payment_method || "").toLowerCase())).reduce((s, v) => s + (Number(v.total) || 0), 0).toFixed(2)}
+              </span>
+              <span className="text-xs text-blue-700 font-semibold">
+                POS: €{filteredSales.filter(v => ["pos", "carta"].includes((v.payment_method || "").toLowerCase())).reduce((s, v) => s + (Number(v.total) || 0), 0).toFixed(2)}
+              </span>
+              <span className="font-bold">Totale: €{filteredSales.reduce((s, v) => s + (Number(v.total) || 0), 0).toFixed(2)}</span>
+            </div>
           </div>
           {filteredSales.length === 0 ? (
             <p className="text-center text-muted-foreground py-8">Nessuna vendita trovata</p>

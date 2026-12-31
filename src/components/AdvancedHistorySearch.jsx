@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import {
   Search, SlidersHorizontal, X, RotateCcw, Package, ShoppingCart,
   PackagePlus, Truck, ScrollText, Users, UserCheck, FileText,
-  Edit, Trash2, Mail, FileDown, ArrowUpDown, History as HistoryIcon
+  Edit, Trash2, Mail, FileDown, ArrowUpDown, History as HistoryIcon,
+  CreditCard, Banknote
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -134,6 +135,7 @@ export default function AdvancedHistorySearch({
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [selectedArticleId, setSelectedArticleId] = useState("all");
   const [supplierFilter, setSupplierFilter] = useState("all");
+  const [paymentFilter, setPaymentFilter] = useState("all"); // all | contanti | pos | unspecified
 
   // Advanced collapsible filters
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -232,9 +234,10 @@ export default function AdvancedHistorySearch({
       categoryFilter !== "all" ||
       selectedArticleId !== "all" ||
       supplierFilter !== "all" ||
+      paymentFilter !== "all" ||
       advancedFilterCount > 0
     );
-  }, [scope, query, categoryFilter, selectedArticleId, supplierFilter, advancedFilterCount]);
+  }, [scope, query, categoryFilter, selectedArticleId, supplierFilter, paymentFilter, advancedFilterCount]);
 
   const resetAllFilters = () => {
     setScope("all");
@@ -243,6 +246,7 @@ export default function AdvancedHistorySearch({
     setCategoryFilter("all");
     setSelectedArticleId("all");
     setSupplierFilter("all");
+    setPaymentFilter("all");
     setDateFrom("");
     setDateTo("");
     setMonth("all");
@@ -306,7 +310,7 @@ export default function AdvancedHistorySearch({
         allMatches: [],
         countsByType: {},
         summary: {
-          docTotal: 0, salesTotal: 0, purchasesTotal: 0, returnsTotal: 0,
+          docTotal: 0, salesTotal: 0, salesCashTotal: 0, salesPosTotal: 0, purchasesTotal: 0, returnsTotal: 0,
           soldQty: 0, purchasedQty: 0, returnedQty: 0, returnedNec: 0,
           stockQty: 0, stockNec: 0,
         },
@@ -320,7 +324,10 @@ export default function AdvancedHistorySearch({
     const hasAmountFilter = Boolean(minAmount !== "" || maxAmount !== "");
     const hasItemConstraint = Boolean(categoryFilter !== "all" || selectedArticleObj);
 
-    const includeType = (type) => scope === "all" || scope === type;
+    const includeType = (type) => {
+      if (paymentFilter !== "all" && type !== "sale") return false;
+      return scope === "all" || scope === type;
+    };
     const results = [];
 
     // 1. ARTICOLI
@@ -376,6 +383,13 @@ export default function AdvancedHistorySearch({
         if (!matchesDateFilters(sDate, dateOpts)) continue;
         if (!matchesAmountFilters(s.total, amtOpts)) continue;
 
+        const pm = norm(s.payment_method);
+        const isPos = pm === "pos" || pm === "carta";
+        const isCash = pm === "contanti" || pm === "cash";
+        if (paymentFilter === "pos" && !isPos) continue;
+        if (paymentFilter === "contanti" && !isCash) continue;
+        if (paymentFilter === "unspecified" && (isPos || isCash)) continue;
+
         const items = s.items || [];
         // Check item-level dropdown constraints
         const matchingItems = items.filter(it =>
@@ -385,11 +399,13 @@ export default function AdvancedHistorySearch({
         );
         if ((hasItemConstraint || selectedSupplierObj) && matchingItems.length === 0) continue;
 
+        const pmSearchStr = isPos ? "carta pos bancomat" : isCash ? "contanti cash" : "";
         if (q) {
           const numMatch = norm(s.sale_number).includes(q);
+          const pmMatch = pmSearchStr.includes(q);
           const itemMatch = items.some(it => itemMatchesQuery(it, q, searchField));
           let ok = false;
-          if (searchField === "all") ok = numMatch || itemMatch;
+          if (searchField === "all") ok = numMatch || pmMatch || itemMatch;
           else if (searchField === "number") ok = numMatch;
           else if (["description", "barcode", "category", "supplier"].includes(searchField)) ok = itemMatch;
           if (!ok) continue;
@@ -399,7 +415,7 @@ export default function AdvancedHistorySearch({
         const qtyRelevantItems = matchingItems.filter(it =>
           !q || !["description", "barcode", "category", "supplier", "all"].includes(searchField)
             ? true
-            : (searchField === "all" && norm(s.sale_number).includes(q) && !hasItemConstraint)
+            : (searchField === "all" && (norm(s.sale_number).includes(q) || pmSearchStr.includes(q)) && !hasItemConstraint)
               ? true
               : itemMatchesQuery(it, q, searchField)
         );
@@ -717,6 +733,8 @@ export default function AdvancedHistorySearch({
     const sum = {
       docTotal: 0,
       salesTotal: 0,
+      salesCashTotal: 0,
+      salesPosTotal: 0,
       purchasesTotal: 0,
       returnsTotal: 0,
       soldQty: 0,
@@ -728,8 +746,12 @@ export default function AdvancedHistorySearch({
     };
     for (const r of results) {
       if (r._type === "sale") {
-        sum.salesTotal += Number(r.total) || 0;
-        sum.docTotal += Number(r.total) || 0;
+        const t = Number(r.total) || 0;
+        const pm = norm(r.payment_method);
+        sum.salesTotal += t;
+        if (pm === "contanti" || pm === "cash") sum.salesCashTotal += t;
+        else if (pm === "pos" || pm === "carta") sum.salesPosTotal += t;
+        sum.docTotal += t;
         sum.soldQty += Number(r._matchedQty) || 0;
       } else if (r._type === "return") {
         sum.returnsTotal += Number(r.total) || 0;
@@ -750,7 +772,7 @@ export default function AdvancedHistorySearch({
 
     return { allMatches: results, countsByType: counts, summary: sum };
   }, [
-    hasAnyFilter, scope, searchField, query, categoryFilter, selectedArticleObj, selectedSupplierObj,
+    hasAnyFilter, scope, searchField, query, categoryFilter, selectedArticleObj, selectedSupplierObj, paymentFilter,
     dateFrom, dateTo, month, year, minAmount, maxAmount, stockFilter, ddtStatus, sortBy,
     articles, sales, returns, purchases, ddts, invoices, contracts, suppliers, customers, articleLookups
   ]);
@@ -766,6 +788,7 @@ export default function AdvancedHistorySearch({
     setPillType("all");
     setSelectedArticleId(article.id);
     setCategoryFilter("all");
+    setPaymentFilter("all");
     setQuery("");
   };
 
@@ -872,8 +895,8 @@ export default function AdvancedHistorySearch({
           </div>
         </div>
 
-        {/* Riga 3: Tendine Filtro Rapido (Categoria, Articolo, Fornitore) */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        {/* Riga 3: Tendine Filtro Rapido (Categoria, Articolo, Fornitore, Pagamento) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div className="space-y-1">
             <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">Categoria Articolo</Label>
             <Select value={categoryFilter} onValueChange={setCategoryFilter}>
@@ -919,6 +942,21 @@ export default function AdvancedHistorySearch({
                     {s.name}{s.company ? ` – ${s.company}` : ""}
                   </SelectItem>
                 ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1">
+            <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">Pagamento (Vendite)</Label>
+            <Select value={paymentFilter} onValueChange={setPaymentFilter}>
+              <SelectTrigger className="rounded-xl h-10 bg-background">
+                <SelectValue placeholder="Tutti i pagamenti" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Tutti i pagamenti</SelectItem>
+                <SelectItem value="contanti">Contanti</SelectItem>
+                <SelectItem value="pos">Carta / POS</SelectItem>
+                <SelectItem value="unspecified">Non specificato</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -1030,6 +1068,12 @@ export default function AdvancedHistorySearch({
             <Button variant="outline" size="sm" className="rounded-xl text-xs" onClick={() => setScope("sale")}>
               <ShoppingCart className="w-3.5 h-3.5 mr-1 text-emerald-600" /> Tutte le Vendite ({sales.length})
             </Button>
+            <Button variant="outline" size="sm" className="rounded-xl text-xs" onClick={() => { setScope("sale"); setPaymentFilter("contanti"); }}>
+              <Banknote className="w-3.5 h-3.5 mr-1 text-emerald-600" /> Vendite Contanti
+            </Button>
+            <Button variant="outline" size="sm" className="rounded-xl text-xs" onClick={() => { setScope("sale"); setPaymentFilter("pos"); }}>
+              <CreditCard className="w-3.5 h-3.5 mr-1 text-blue-600" /> Vendite Carta / POS
+            </Button>
             <Button variant="outline" size="sm" className="rounded-xl text-xs" onClick={() => setScope("return")}>
               <RotateCcw className="w-3.5 h-3.5 mr-1 text-orange-600" /> Merce Stornata / Resi ({returns.length})
             </Button>
@@ -1098,9 +1142,17 @@ export default function AdvancedHistorySearch({
                 </span>
               )}
               {summary.salesTotal > 0 && (
-                <span>
-                  Vendite: <strong className="text-emerald-600">€{summary.salesTotal.toFixed(2)}</strong>
-                  {summary.soldQty > 0 && <> ({summary.soldQty} pz)</>}
+                <span className="flex flex-wrap items-center gap-x-2">
+                  <span>
+                    Vendite: <strong className="text-emerald-600">€{summary.salesTotal.toFixed(2)}</strong>
+                    {summary.soldQty > 0 && <> ({summary.soldQty} pz)</>}
+                  </span>
+                  {summary.salesCashTotal > 0 && (
+                    <span className="text-xs text-emerald-700">· Contanti: €{summary.salesCashTotal.toFixed(2)}</span>
+                  )}
+                  {summary.salesPosTotal > 0 && (
+                    <span className="text-xs text-blue-700">· POS: €{summary.salesPosTotal.toFixed(2)}</span>
+                  )}
                 </span>
               )}
               {(summary.returnsTotal > 0 || summary.returnedQty > 0) && (
