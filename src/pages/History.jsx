@@ -1233,9 +1233,14 @@ export default function History() {
                     <span className="font-bold">−€{periodSummaries.day.returnsTotal.toFixed(2)}</span>
                   </div>
                 )}
-                <div className="flex flex-wrap gap-x-2.5 pt-1 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 pt-1 text-[11px] text-muted-foreground">
                   <span className="text-emerald-700 font-semibold">Cont: €{periodSummaries.day.netCash.toFixed(2)}</span>
                   <span className="text-blue-700 font-semibold">POS: €{periodSummaries.day.netPos.toFixed(2)}</span>
+                  {Math.abs(periodSummaries.day.netUnspecified) > 0.009 && (
+                    <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                      Non spec.: €{periodSummaries.day.netUnspecified.toFixed(2)}
+                    </span>
+                  )}
                 </div>
               </div>
             </button>
@@ -1283,9 +1288,14 @@ export default function History() {
                     <span className="font-bold">−€{periodSummaries.month.returnsTotal.toFixed(2)}</span>
                   </div>
                 )}
-                <div className="flex flex-wrap gap-x-2.5 pt-1 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 pt-1 text-[11px] text-muted-foreground">
                   <span className="text-emerald-700 font-semibold">Cont: €{periodSummaries.month.netCash.toFixed(2)}</span>
                   <span className="text-blue-700 font-semibold">POS: €{periodSummaries.month.netPos.toFixed(2)}</span>
+                  {Math.abs(periodSummaries.month.netUnspecified) > 0.009 && (
+                    <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                      Non spec.: €{periodSummaries.month.netUnspecified.toFixed(2)}
+                    </span>
+                  )}
                 </div>
               </div>
             </button>
@@ -1333,9 +1343,14 @@ export default function History() {
                     <span className="font-bold">−€{periodSummaries.year.returnsTotal.toFixed(2)}</span>
                   </div>
                 )}
-                <div className="flex flex-wrap gap-x-2.5 pt-1 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 pt-1 text-[11px] text-muted-foreground">
                   <span className="text-emerald-700 font-semibold">Cont: €{periodSummaries.year.netCash.toFixed(2)}</span>
                   <span className="text-blue-700 font-semibold">POS: €{periodSummaries.year.netPos.toFixed(2)}</span>
+                  {Math.abs(periodSummaries.year.netUnspecified) > 0.009 && (
+                    <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                      Non spec.: €{periodSummaries.year.netUnspecified.toFixed(2)}
+                    </span>
+                  )}
                 </div>
               </div>
             </button>

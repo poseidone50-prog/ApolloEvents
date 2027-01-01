@@ -145,6 +145,9 @@ export default function Dashboard() {
           )}
           <span className="text-emerald-700 font-semibold">Contanti: € {todayMetrics.netCash.toFixed(2)}</span>
           <span className="text-blue-700 font-semibold">POS: € {todayMetrics.netPos.toFixed(2)}</span>
+          {Math.abs(todayMetrics.netUnspecified) > 0.009 && (
+            <span className="text-amber-700 font-semibold">Non spec.: € {todayMetrics.netUnspecified.toFixed(2)}</span>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border text-xs">
