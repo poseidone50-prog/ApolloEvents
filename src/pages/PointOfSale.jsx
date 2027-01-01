@@ -172,30 +172,14 @@ export default function PointOfSale() {
   const rawVatTotal = cart.reduce((sum, i) => sum + ((Number(i.total) || 0) * ((Number(i.vat_rate) || 22) / 100) / (1 + (Number(i.vat_rate) || 22) / 100)), 0);
   const rawTotal = subtotal;
 
-  const total = Math.max(0, rawTotal - (discount || 0));
+  const effectiveDiscount = Math.min(rawTotal, Math.max(0, Number(discount) || 0));
+  const total = Math.max(0, rawTotal - effectiveDiscount);
   const vatTotal = rawTotal > 0 ? rawVatTotal * (total / rawTotal) : 0;
-
-  const outOfStockItems = useMemo(() => {
-    return cart.filter(item => {
-      const catArt = articleById.get(item.article_id);
-      if (!catArt) return false;
-      return (Number(item.quantity) || 0) > (Number(catArt.quantity) || 0);
-    });
-  }, [cart, articleById]);
 
   // ── VENDITA (CONTANTI / CARTA POS) ──────────────────────────────────────
   const closeSale = async (paymentMethod) => {
     if (cart.length === 0) {
       toast.error("Lo scontrino è vuoto");
-      return;
-    }
-
-    if (outOfStockItems.length > 0) {
-      const first = outOfStockItems[0];
-      const catArt = articleById.get(first.article_id);
-      toast.error(
-        `"${first.description}" ha solo ${catArt?.quantity || 0} pz in magazzino. Riduci la quantità oppure usa il tasto STORNO per farlo rientrare.`
-      );
       return;
     }
 
@@ -218,7 +202,7 @@ export default function PointOfSale() {
         sale_number: nextNum,
         items: cart,
         subtotal: rawTotal,
-        discount: discount,
+        discount: effectiveDiscount,
         vat_total: vatTotal,
         total,
         payment_method: paymentMethod, // "contanti" | "pos"
@@ -227,11 +211,14 @@ export default function PointOfSale() {
       });
 
       const latestArticles = await base44.entities.Article.list("-updated_date", 5000);
+      let wentNegativeCount = 0;
       for (const item of cart) {
         const article = latestArticles.find(a => a.id === item.article_id);
         if (article) {
+          const newQty = (Number(article.quantity) || 0) - Number(item.quantity);
+          if (newQty < 0) wentNegativeCount += 1;
           await base44.entities.Article.update(article.id, {
-            quantity: Math.max(0, (Number(article.quantity) || 0) - Number(item.quantity)),
+            quantity: newQty,
           });
         }
       }
@@ -241,7 +228,14 @@ export default function PointOfSale() {
       setCart([]);
       setDiscount(0);
       const methodLabel = paymentMethod === "pos" ? "Carta / POS" : "Contanti";
-      toast.success(`Vendita #${nextNum} registrata (${methodLabel})!`);
+      const discountNote = effectiveDiscount > 0 ? ` · Sconto −€${effectiveDiscount.toFixed(2)}` : "";
+      if (wentNegativeCount > 0) {
+        toast.success(
+          `Vendita #${nextNum} registrata (${methodLabel}${discountNote})! ${wentNegativeCount} ${wentNegativeCount === 1 ? "articolo scaricato sottoscorta" : "articoli scaricati sottoscorta"}.`
+        );
+      } else {
+        toast.success(`Vendita #${nextNum} registrata (${methodLabel}${discountNote})!`);
+      }
       inputRef.current?.focus();
     } catch (err) {
       console.error(err);
@@ -288,7 +282,7 @@ export default function PointOfSale() {
         returned_at: new Date().toISOString(),
         items: cart,
         subtotal: rawTotal,
-        discount: discount,
+        discount: effectiveDiscount,
         total: total,
         pieces_total: cartPieces,
         nec_total: cartNecTotal,
@@ -425,8 +419,11 @@ export default function PointOfSale() {
                                   </span>
                                 )}
                                 {art.barcode && <span className="font-mono">{art.barcode}</span>}
-                                <span className={cn("font-semibold", qty > 0 ? "text-emerald-600" : "text-amber-600")}>
-                                  · Giac: {qty} pz{qty <= 0 ? " (solo storno)" : ""}
+                                <span className={cn(
+                                  "font-semibold",
+                                  qty < 0 ? "text-red-600" : qty === 0 ? "text-orange-600" : qty < 3 ? "text-amber-600" : "text-emerald-600"
+                                )}>
+                                  · Giac: {qty} pz{qty < 0 ? " (sottoscorta)" : qty === 0 ? " (esaurito · scaricabile)" : qty < 3 ? " (scorta bassa)" : ""}
                                 </span>
                               </div>
                             </div>
@@ -499,7 +496,7 @@ export default function PointOfSale() {
                       </div>
                       {exceedsStock && (
                         <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 mt-0.5">
-                          Giacenza attuale: {currentStock} pz — pronto per Storno / Reso
+                          Giacenza attuale: {currentStock} pz — verrà scaricato comunque (nuova giacenza: {currentStock - (Number(item.quantity) || 0)} pz)
                         </p>
                       )}
                     </div>
@@ -581,7 +578,12 @@ export default function PointOfSale() {
               )}
             </div>
 
-            <div className="flex items-baseline gap-2 ml-auto">
+            <div className="flex items-baseline gap-2 ml-auto flex-wrap justify-end">
+              {effectiveDiscount > 0 && (
+                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
+                  Sconto −€{effectiveDiscount.toFixed(2)}
+                </span>
+              )}
               <span className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">Totale</span>
               <span className="font-black text-3xl sm:text-4xl tracking-tight tabular-nums text-foreground leading-none">
                 €{total.toFixed(2)}

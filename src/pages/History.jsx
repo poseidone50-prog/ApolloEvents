@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { base44 } from "@/api/base44Client";
 import {
   History as HistoryIcon, ShoppingCart, Truck, ChevronDown, ChevronUp,
   Trash2, Edit, ScrollText, Search, FileText, PackagePlus, Printer, Mail, FileDown,
-  CreditCard, Banknote
+  CreditCard, Banknote, Tag, AlertTriangle, Calendar, CalendarDays, CalendarRange
 } from "lucide-react";
 import ContractEditModal from "../components/ContractEditModal";
 import ContractEmailModal from "../components/ContractEmailModal";
@@ -20,6 +21,13 @@ import PurchaseEditModal from "../components/PurchaseEditModal";
 import DDTEditModal from "../components/DDTEditModal";
 import ArticleForm from "../components/ArticleForm";
 import AdvancedHistorySearch from "../components/AdvancedHistorySearch";
+import {
+  getSaleDiscount,
+  getSaleSubtotal,
+  computeRevenueMetrics,
+  isLowStock,
+} from "../utils/salesMetrics";
+import { cn } from "@/lib/utils";
 
 const LOGO = "/logo.png?v=2";
 const years = Array.from({ length: 2036 - 2019 }, (_, i) => String(2020 + i));
@@ -81,6 +89,11 @@ function SaleCard({ sale, onDelete, onEdit, onPrint }) {
   const pm = (sale.payment_method || "").toLowerCase();
   const isPos = pm === "pos" || pm === "carta";
   const isCash = pm === "contanti" || pm === "cash";
+  const saleTotal = Number(sale.total) || 0;
+  const saleDiscount = getSaleDiscount(sale);
+  const saleSubtotal = getSaleSubtotal(sale);
+  const hasDiscount = saleDiscount > 0.009;
+
   return (
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
       <button onClick={() => setOpen(!open)} className="w-full p-4 text-left">
@@ -98,11 +111,23 @@ function SaleCard({ sale, onDelete, onEdit, onPrint }) {
                   <Banknote className="w-3 h-3" /> Contanti
                 </span>
               )}
+              {hasDiscount && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
+                  <Tag className="w-2.5 h-2.5" /> Sconto −€{saleDiscount.toFixed(2)}
+                </span>
+              )}
             </div>
             <p className="text-xs text-muted-foreground">{safeFormatDate(sale.closed_at || sale.created_date, "dd/MM/yyyy HH:mm")} · {(sale.items || []).length} articoli</p>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            <span className="font-bold">€{(Number(sale.total) || 0).toFixed(2)}</span>
+            <div className="text-right">
+              {hasDiscount && (
+                <span className="block text-[11px] text-muted-foreground line-through leading-none">
+                  €{saleSubtotal.toFixed(2)}
+                </span>
+              )}
+              <span className="font-bold text-foreground">€{saleTotal.toFixed(2)}</span>
+            </div>
             {open ? <ChevronUp className="w-4 h-4 text-muted-foreground" /> : <ChevronDown className="w-4 h-4 text-muted-foreground" />}
           </div>
         </div>
@@ -118,10 +143,24 @@ function SaleCard({ sale, onDelete, onEdit, onPrint }) {
               <span className="font-semibold">€{(Number(item.total) || 0).toFixed(2)}</span>
             </div>
           ))}
-          <div className="border-t border-border pt-2 flex justify-between text-sm">
+          {hasDiscount && (
+            <>
+              <div className="border-t border-border pt-2 flex justify-between text-sm">
+                <span className="text-muted-foreground">Subtotale (lordo)</span>
+                <span>€{saleSubtotal.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between text-sm font-semibold text-rose-600">
+                <span>Sconto applicato</span>
+                <span>−€{saleDiscount.toFixed(2)}</span>
+              </div>
+            </>
+          )}
+          <div className={cn("flex justify-between text-sm", !hasDiscount && "border-t border-border pt-2")}>
             <span className="text-muted-foreground">IVA</span><span>€{(Number(sale.vat_total) || 0).toFixed(2)}</span>
           </div>
-          <div className="flex justify-between font-bold"><span>Totale</span><span>€{(Number(sale.total) || 0).toFixed(2)}</span></div>
+          <div className="flex justify-between font-bold text-emerald-700 dark:text-emerald-400">
+            <span>Totale Incassato</span><span>€{saleTotal.toFixed(2)}</span>
+          </div>
           <div className="flex gap-2 pt-2 border-t border-border flex-wrap">
             {onPrint && (
               <Button variant="outline" size="sm" className="flex-1 bg-secondary/10 hover:bg-secondary/20 border-secondary/30 font-semibold" onClick={() => onPrint(sale)}>
@@ -441,6 +480,7 @@ export default function History() {
   // Sale filters
   const [sSearch, setSSearch] = useState("");
   const [sPayment, setSPayment] = useState("all");
+  const [sDiscountOnly, setSDiscountOnly] = useState(false);
   const [sDay, setSDay] = useState(""); const [sMonth, setSMonth] = useState("all"); const [sYear, setSYear] = useState("all");
   // Purchase filters
   const [pSearch, setPSearch] = useState("");
@@ -629,19 +669,96 @@ export default function History() {
     loadData();
   };
 
+  const lowStockCount = useMemo(
+    () => allArticles.filter(a => isLowStock(a, 3)).length,
+    [allArticles]
+  );
+
+  // Reference period for Giorno / Mese / Anno real revenue & discounts cards
+  const periodSummaries = useMemo(() => {
+    const now = new Date();
+    const refYear = sYear !== "all" ? Number(sYear) : now.getFullYear();
+    const refMonth = sMonth !== "all" ? Number(sMonth) : (now.getMonth() + 1);
+    const parsedDay = Number(sDay);
+    const refDay = sDay && parsedDay >= 1 && parsedDay <= 31 ? parsedDay : now.getDate();
+
+    const matchesYear = (dt) => {
+      const d = new Date(dt);
+      return !isNaN(d.getTime()) && d.getFullYear() === refYear;
+    };
+    const matchesMonth = (dt) => {
+      const d = new Date(dt);
+      return !isNaN(d.getTime()) && d.getFullYear() === refYear && (d.getMonth() + 1) === refMonth;
+    };
+    const matchesDay = (dt) => {
+      const d = new Date(dt);
+      return !isNaN(d.getTime()) && d.getFullYear() === refYear && (d.getMonth() + 1) === refMonth && d.getDate() === refDay;
+    };
+
+    const daySales = sales.filter(s => matchesDay(s.closed_at || s.created_date));
+    const dayReturns = returns.filter(r => matchesDay(r.returned_at || r.created_date));
+    const monthSales = sales.filter(s => matchesMonth(s.closed_at || s.created_date));
+    const monthReturns = returns.filter(r => matchesMonth(r.returned_at || r.created_date));
+    const yearSales = sales.filter(s => matchesYear(s.closed_at || s.created_date));
+    const yearReturns = returns.filter(r => matchesYear(r.returned_at || r.created_date));
+
+    const monthLabel = months.find(m => m.value === String(refMonth))?.label || String(refMonth);
+    const isToday = refYear === now.getFullYear() && refMonth === (now.getMonth() + 1) && refDay === now.getDate();
+    const dayLabel = `${isToday ? "Oggi · " : ""}${String(refDay).padStart(2, "0")}/${String(refMonth).padStart(2, "0")}/${refYear}`;
+
+    return {
+      refDay: String(refDay),
+      refMonth: String(refMonth),
+      refYear: String(refYear),
+      dayLabel,
+      monthLabel: `${monthLabel} ${refYear}`,
+      yearLabel: `Anno ${refYear}`,
+      day: computeRevenueMetrics(daySales, dayReturns),
+      month: computeRevenueMetrics(monthSales, monthReturns),
+      year: computeRevenueMetrics(yearSales, yearReturns),
+    };
+  }, [sales, returns, sDay, sMonth, sYear]);
+
+  const applyTodayFilter = () => {
+    const now = new Date();
+    setSDay(String(now.getDate()));
+    setSMonth(String(now.getMonth() + 1));
+    setSYear(String(now.getFullYear()));
+  };
+  const applyThisMonthFilter = () => {
+    const now = new Date();
+    setSDay("");
+    setSMonth(String(now.getMonth() + 1));
+    setSYear(String(now.getFullYear()));
+  };
+  const applyThisYearFilter = () => {
+    const now = new Date();
+    setSDay("");
+    setSMonth("all");
+    setSYear(String(now.getFullYear()));
+  };
+  const clearDateFilter = () => {
+    setSDay("");
+    setSMonth("all");
+    setSYear("all");
+  };
+
   const filteredSales = filterByDate(sales, "closed_at", sDay, sMonth, sYear).filter(s => {
     const pm = (s.payment_method || "").toLowerCase();
     if (sPayment === "pos" && pm !== "pos" && pm !== "carta") return false;
     if (sPayment === "contanti" && pm !== "contanti" && pm !== "cash") return false;
     if (sPayment === "unspecified" && pm) return false;
+    if (sDiscountOnly && getSaleDiscount(s) <= 0.009) return false;
     if (!sSearch) return true;
     const q = sSearch.toLowerCase();
     const pmText = pm === "pos" || pm === "carta" ? "carta pos" : pm === "contanti" || pm === "cash" ? "contanti" : "";
+    const discText = getSaleDiscount(s) > 0.009 ? "sconto scontato" : "";
     return String(s.sale_number || "").toLowerCase().includes(q) ||
            pmText.includes(q) ||
+           discText.includes(q) ||
            (s.items || []).some(i => (i.description || "").toLowerCase().includes(q) || (i.barcode || "").toLowerCase().includes(q));
   });
-  const filteredReturns = filterByDate(returns, "returned_at", sDay, sMonth, sYear).filter(r => {
+  const filteredReturns = sDiscountOnly ? [] : filterByDate(returns, "returned_at", sDay, sMonth, sYear).filter(r => {
     const pm = (r.payment_method || "").toLowerCase();
     if (sPayment === "pos" && pm !== "pos" && pm !== "carta") return false;
     if (sPayment === "contanti" && pm !== "contanti" && pm !== "cash") return false;
@@ -661,15 +778,20 @@ export default function History() {
     ...filteredReturns.map(r => ({ ...r, _entryKind: "return", _entryDate: r.returned_at || r.created_date || "" })),
   ].sort((a, b) => (b._entryDate || "").localeCompare(a._entryDate || ""));
 
-  const grossSalesTotal = filteredSales.reduce((s, v) => s + (Number(v.total) || 0), 0);
-  const returnsTabTotal = filteredReturns.reduce((s, v) => s + (Number(v.total) || 0), 0);
-  const netSalesTotal = grossSalesTotal - returnsTabTotal;
-  const netCashTotal =
-    filteredSales.filter(v => ["contanti", "cash"].includes((v.payment_method || "").toLowerCase())).reduce((s, v) => s + (Number(v.total) || 0), 0) -
-    filteredReturns.filter(v => ["contanti", "cash"].includes((v.payment_method || "").toLowerCase())).reduce((s, v) => s + (Number(v.total) || 0), 0);
-  const netPosTotal =
-    filteredSales.filter(v => ["pos", "carta"].includes((v.payment_method || "").toLowerCase())).reduce((s, v) => s + (Number(v.total) || 0), 0) -
-    filteredReturns.filter(v => ["pos", "carta"].includes((v.payment_method || "").toLowerCase())).reduce((s, v) => s + (Number(v.total) || 0), 0);
+  const filteredMetrics = useMemo(
+    () => computeRevenueMetrics(filteredSales, filteredReturns),
+    [filteredSales, filteredReturns]
+  );
+
+  const activePeriodLabel = useMemo(() => {
+    const mName = sMonth !== "all" ? (months.find(m => m.value === sMonth)?.label || sMonth) : "";
+    if (sDay && sMonth !== "all" && sYear !== "all") return `Giorno ${String(sDay).padStart(2, "0")}/${String(sMonth).padStart(2, "0")}/${sYear}`;
+    if (sMonth !== "all" && sYear !== "all") return `${mName} ${sYear}`;
+    if (sYear !== "all") return `Anno ${sYear}`;
+    if (sDay) return `Giorno ${sDay}`;
+    if (sMonth !== "all") return `Mese di ${mName}`;
+    return "Tutto lo Storico";
+  }, [sDay, sMonth, sYear]);
   const filteredPurchases = filterByDate(purchases, "created_date", pDay, pMonth, pYear).filter(p => {
     if (!pSearch) return true;
     const q = pSearch.toLowerCase();
@@ -697,9 +819,132 @@ export default function History() {
     </div>
   );
 
-  // ── ANTEPRIMA STAMPA DA STORICO (DDT / FATTURA ACQUISTO / RICEVUTA VENDITA / STORNO) ──
+  // ── ANTEPRIMA STAMPA DA STORICO (DDT / FATTURA ACQUISTO / RICEVUTA VENDITA / STORNO / RESOCONTO) ──
   if (printingDoc) {
     const { kind, data } = printingDoc;
+
+    if (kind === "sales_report") {
+      const { periodLabel, metrics, salesList = [], returnsList = [] } = data;
+      return (
+        <div className="space-y-4 pb-20 md:pb-6 print:pb-0">
+          <div className="flex gap-2 print:hidden flex-wrap bg-card border border-border rounded-xl p-3 shadow-sm">
+            <Button variant="outline" onClick={() => setPrintingDoc(null)} className="flex-1 rounded-xl font-semibold">
+              ← Torna allo Storico
+            </Button>
+            <Button onClick={() => window.print()} className="flex-[2] rounded-xl bg-secondary hover:bg-secondary/90 text-secondary-foreground font-bold">
+              <Printer className="w-4 h-4 mr-1" /> Stampa Resoconto
+            </Button>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-border shadow-lg p-6 print:shadow-none print:border-none print:p-6 text-sm text-black space-y-5">
+            <div className="flex justify-between items-start border-b-2 border-black pb-4">
+              <div className="flex items-center gap-3">
+                <img src={LOGO} alt="Apollo Events" className="h-14 w-14 object-contain" />
+                <div>
+                  <p className="font-extrabold text-xl">Apollo Events</p>
+                  <p className="text-xs text-gray-500">Resoconto Incassi Reali &amp; Sconti</p>
+                </div>
+              </div>
+              <div className="text-right">
+                <p className="font-extrabold text-lg uppercase">{periodLabel}</p>
+                <p className="text-xs text-gray-600">Generato il {format(new Date(), "dd/MM/yyyy HH:mm", { locale: it })}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="border border-gray-300 rounded-xl p-3">
+                <p className="text-[11px] uppercase text-gray-500 font-semibold">Lordo Pre-Sconto</p>
+                <p className="text-lg font-bold">€{metrics.grossBeforeDiscount.toFixed(2)}</p>
+                <p className="text-[11px] text-gray-500">{metrics.salesCount} vendite</p>
+              </div>
+              <div className="border border-gray-300 rounded-xl p-3">
+                <p className="text-[11px] uppercase text-gray-500 font-semibold">Sconti Applicati</p>
+                <p className="text-lg font-bold text-rose-700">−€{metrics.discountsTotal.toFixed(2)}</p>
+                <p className="text-[11px] text-gray-500">
+                  {metrics.discountedSalesCount} scontrini ({metrics.avgDiscountPct.toFixed(1)}%)
+                </p>
+              </div>
+              <div className="border border-gray-300 rounded-xl p-3">
+                <p className="text-[11px] uppercase text-gray-500 font-semibold">Storni / Resi</p>
+                <p className="text-lg font-bold text-orange-700">−€{metrics.returnsTotal.toFixed(2)}</p>
+                <p className="text-[11px] text-gray-500">{metrics.returnsCount} storni</p>
+              </div>
+              <div className="border-2 border-black rounded-xl p-3 bg-gray-50">
+                <p className="text-[11px] uppercase text-gray-700 font-bold">Incasso Reale Netto</p>
+                <p className="text-xl font-black text-emerald-800">€{metrics.netCollected.toFixed(2)}</p>
+                <p className="text-[11px] text-gray-700">
+                  Cont: €{metrics.netCash.toFixed(2)} · POS: €{metrics.netPos.toFixed(2)}
+                  {metrics.netUnspecified !== 0 ? ` · Altro: €${metrics.netUnspecified.toFixed(2)}` : ""}
+                </p>
+              </div>
+            </div>
+
+            {salesList.length > 0 && (
+              <div>
+                <p className="font-bold text-xs uppercase text-gray-600 mb-2">Dettaglio Vendite ({salesList.length})</p>
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b-2 border-black">
+                      <th className="text-left py-1.5 pr-2">Vendita</th>
+                      <th className="text-left py-1.5 pr-2">Data / Ora</th>
+                      <th className="text-left py-1.5 pr-2">Pagamento</th>
+                      <th className="text-right py-1.5 pr-2">Lordo</th>
+                      <th className="text-right py-1.5 pr-2">Sconto</th>
+                      <th className="text-right py-1.5">Incassato</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {salesList.map(s => {
+                      const sub = getSaleSubtotal(s);
+                      const disc = getSaleDiscount(s);
+                      const pm = (s.payment_method || "").toLowerCase();
+                      const pmLabel = pm === "pos" || pm === "carta" ? "Carta / POS" : pm === "contanti" || pm === "cash" ? "Contanti" : "Non spec.";
+                      return (
+                        <tr key={s.id} className="border-b border-gray-200">
+                          <td className="py-1.5 pr-2 font-medium">#{s.sale_number}</td>
+                          <td className="py-1.5 pr-2">{safeFormatDate(s.closed_at || s.created_date, "dd/MM/yyyy HH:mm")}</td>
+                          <td className="py-1.5 pr-2">{pmLabel}</td>
+                          <td className="py-1.5 pr-2 text-right">€{sub.toFixed(2)}</td>
+                          <td className="py-1.5 pr-2 text-right text-rose-700">{disc > 0.009 ? `−€${disc.toFixed(2)}` : "—"}</td>
+                          <td className="py-1.5 text-right font-bold">€{(Number(s.total) || 0).toFixed(2)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {returnsList.length > 0 && (
+              <div>
+                <p className="font-bold text-xs uppercase text-gray-600 mb-2">Dettaglio Storni / Resi ({returnsList.length})</p>
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b-2 border-black">
+                      <th className="text-left py-1.5 pr-2">Storno</th>
+                      <th className="text-left py-1.5 pr-2">Data / Ora</th>
+                      <th className="text-left py-1.5 pr-2">Motivo</th>
+                      <th className="text-right py-1.5">Rimborsato</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {returnsList.map(r => (
+                      <tr key={r.id} className="border-b border-gray-200">
+                        <td className="py-1.5 pr-2 font-medium">#{r.return_number || "—"}</td>
+                        <td className="py-1.5 pr-2">{safeFormatDate(r.returned_at || r.created_date, "dd/MM/yyyy HH:mm")}</td>
+                        <td className="py-1.5 pr-2">{r.reason || "—"}</td>
+                        <td className="py-1.5 text-right font-bold text-orange-700">−€{(Number(r.total) || 0).toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     const isDDT = kind === "ddt";
     const isPurchase = kind === "purchase";
     const isSale = kind === "sale";
@@ -708,6 +953,8 @@ export default function History() {
     const cust = data.customer || {};
     const docItems = data.items || [];
     const docTotal = docItems.reduce((s, i) => s + (Number(i.total) || 0), 0);
+    const docDiscount = isSale ? getSaleDiscount(data) : (Number(data.discount) || 0);
+    const docSubtotal = isSale ? getSaleSubtotal(data) : (Number(data.subtotal) || docTotal);
 
     return (
       <div className="space-y-4 pb-20 md:pb-6 print:pb-0">
@@ -847,9 +1094,21 @@ export default function History() {
 
           {!isDDT && (
             <div className="text-right space-y-1 text-sm mb-6 border-t-2 border-black pt-3">
+              {(isSale || isReturn) && docDiscount > 0.009 && (
+                <>
+                  <div className="flex justify-end gap-8 text-gray-600">
+                    <span>Subtotale (lordo)</span>
+                    <span>€{docSubtotal.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-end gap-8 text-rose-700 font-semibold">
+                    <span>Sconto applicato</span>
+                    <span>−€{docDiscount.toFixed(2)}</span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-end gap-8 font-extrabold text-lg">
-                <span>TOTALE</span>
-                <span>€{(Number(data.total) || docTotal).toFixed(2)}</span>
+                <span>{isSale ? "TOTALE INCASSATO" : "TOTALE"}</span>
+                <span>€{(Number(data.total ?? docTotal) || 0).toFixed(2)}</span>
               </div>
             </div>
           )}
@@ -887,10 +1146,36 @@ export default function History() {
 
   return (
     <div className="space-y-4 pb-20 md:pb-6">
-      <h1 className="text-2xl font-extrabold tracking-tight flex items-center gap-2">
-        <HistoryIcon className="w-6 h-6 text-secondary" />
-        Storico
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-extrabold tracking-tight flex items-center gap-2">
+          <HistoryIcon className="w-6 h-6 text-secondary" />
+          Storico
+        </h1>
+
+        <Link to="/low-stock">
+          <Button
+            variant="outline"
+            size="sm"
+            className={cn(
+              "rounded-xl font-bold h-10 px-3.5 shadow-sm transition-all",
+              lowStockCount > 0
+                ? "border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200 dark:border-amber-700"
+                : "border-border"
+            )}
+          >
+            <AlertTriangle className={cn("w-4 h-4 mr-1.5", lowStockCount > 0 ? "text-amber-600" : "text-muted-foreground")} />
+            Articoli Sottoscorta (&lt; 3 pz)
+            <span
+              className={cn(
+                "ml-2 px-2 py-0.5 rounded-full text-xs font-black tabular-nums",
+                lowStockCount > 0 ? "bg-red-600 text-white" : "bg-muted text-muted-foreground"
+              )}
+            >
+              {lowStockCount}
+            </span>
+          </Button>
+        </Link>
+      </div>
 
       <Tabs defaultValue="sales">
         <TabsList className="w-full rounded-xl grid grid-cols-5">
@@ -903,10 +1188,211 @@ export default function History() {
 
         {/* VENDITE */}
         <TabsContent value="sales" className="space-y-3 mt-4">
+          {/* RESOCONTO INCASSI REALI & SCONTI: GIORNO · MESE · ANNO */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {/* GIORNO */}
+            <button
+              type="button"
+              onClick={() => {
+                setSDay(periodSummaries.refDay);
+                setSMonth(periodSummaries.refMonth);
+                setSYear(periodSummaries.refYear);
+              }}
+              className={cn(
+                "text-left bg-card rounded-2xl p-3.5 border shadow-sm transition-all hover:border-emerald-400",
+                sDay === periodSummaries.refDay && sMonth === periodSummaries.refMonth && sYear === periodSummaries.refYear
+                  ? "border-emerald-500 ring-2 ring-emerald-500/20"
+                  : "border-border"
+              )}
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <Calendar className="w-3.5 h-3.5 text-emerald-600" /> {periodSummaries.dayLabel}
+                </span>
+                <span className="text-[11px] font-semibold text-muted-foreground">
+                  {periodSummaries.day.salesCount} vend.
+                </span>
+              </div>
+              <p className="text-2xl font-black text-emerald-700 dark:text-emerald-400 tabular-nums leading-tight">
+                €{periodSummaries.day.netCollected.toFixed(2)}
+              </p>
+              <div className="mt-2 pt-2 border-t border-border/70 space-y-1 text-xs">
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Lordo (pre-sconto)</span>
+                  <span className="font-semibold text-foreground">€{periodSummaries.day.grossBeforeDiscount.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-rose-600 font-medium">
+                    Sconti {periodSummaries.day.discountedSalesCount > 0 ? `(${periodSummaries.day.discountedSalesCount})` : ""}
+                  </span>
+                  <span className="font-bold text-rose-600">−€{periodSummaries.day.discountsTotal.toFixed(2)}</span>
+                </div>
+                {periodSummaries.day.returnsTotal > 0 && (
+                  <div className="flex justify-between text-orange-600">
+                    <span>Storni ({periodSummaries.day.returnsCount})</span>
+                    <span className="font-bold">−€{periodSummaries.day.returnsTotal.toFixed(2)}</span>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-x-2.5 pt-1 text-[11px] text-muted-foreground">
+                  <span className="text-emerald-700 font-semibold">Cont: €{periodSummaries.day.netCash.toFixed(2)}</span>
+                  <span className="text-blue-700 font-semibold">POS: €{periodSummaries.day.netPos.toFixed(2)}</span>
+                </div>
+              </div>
+            </button>
+
+            {/* MESE */}
+            <button
+              type="button"
+              onClick={() => {
+                setSDay("");
+                setSMonth(periodSummaries.refMonth);
+                setSYear(periodSummaries.refYear);
+              }}
+              className={cn(
+                "text-left bg-card rounded-2xl p-3.5 border shadow-sm transition-all hover:border-blue-400",
+                !sDay && sMonth === periodSummaries.refMonth && sYear === periodSummaries.refYear
+                  ? "border-blue-500 ring-2 ring-blue-500/20"
+                  : "border-border"
+              )}
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <CalendarDays className="w-3.5 h-3.5 text-blue-600" /> {periodSummaries.monthLabel}
+                </span>
+                <span className="text-[11px] font-semibold text-muted-foreground">
+                  {periodSummaries.month.salesCount} vend.
+                </span>
+              </div>
+              <p className="text-2xl font-black text-emerald-700 dark:text-emerald-400 tabular-nums leading-tight">
+                €{periodSummaries.month.netCollected.toFixed(2)}
+              </p>
+              <div className="mt-2 pt-2 border-t border-border/70 space-y-1 text-xs">
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Lordo (pre-sconto)</span>
+                  <span className="font-semibold text-foreground">€{periodSummaries.month.grossBeforeDiscount.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-rose-600 font-medium">
+                    Sconti {periodSummaries.month.discountedSalesCount > 0 ? `(${periodSummaries.month.discountedSalesCount})` : ""}
+                  </span>
+                  <span className="font-bold text-rose-600">−€{periodSummaries.month.discountsTotal.toFixed(2)}</span>
+                </div>
+                {periodSummaries.month.returnsTotal > 0 && (
+                  <div className="flex justify-between text-orange-600">
+                    <span>Storni ({periodSummaries.month.returnsCount})</span>
+                    <span className="font-bold">−€{periodSummaries.month.returnsTotal.toFixed(2)}</span>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-x-2.5 pt-1 text-[11px] text-muted-foreground">
+                  <span className="text-emerald-700 font-semibold">Cont: €{periodSummaries.month.netCash.toFixed(2)}</span>
+                  <span className="text-blue-700 font-semibold">POS: €{periodSummaries.month.netPos.toFixed(2)}</span>
+                </div>
+              </div>
+            </button>
+
+            {/* ANNO */}
+            <button
+              type="button"
+              onClick={() => {
+                setSDay("");
+                setSMonth("all");
+                setSYear(periodSummaries.refYear);
+              }}
+              className={cn(
+                "text-left bg-card rounded-2xl p-3.5 border shadow-sm transition-all hover:border-secondary",
+                !sDay && sMonth === "all" && sYear === periodSummaries.refYear
+                  ? "border-secondary ring-2 ring-secondary/25"
+                  : "border-border"
+              )}
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <CalendarRange className="w-3.5 h-3.5 text-secondary" /> {periodSummaries.yearLabel}
+                </span>
+                <span className="text-[11px] font-semibold text-muted-foreground">
+                  {periodSummaries.year.salesCount} vend.
+                </span>
+              </div>
+              <p className="text-2xl font-black text-emerald-700 dark:text-emerald-400 tabular-nums leading-tight">
+                €{periodSummaries.year.netCollected.toFixed(2)}
+              </p>
+              <div className="mt-2 pt-2 border-t border-border/70 space-y-1 text-xs">
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Lordo (pre-sconto)</span>
+                  <span className="font-semibold text-foreground">€{periodSummaries.year.grossBeforeDiscount.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-rose-600 font-medium">
+                    Sconti {periodSummaries.year.discountedSalesCount > 0 ? `(${periodSummaries.year.discountedSalesCount})` : ""}
+                  </span>
+                  <span className="font-bold text-rose-600">−€{periodSummaries.year.discountsTotal.toFixed(2)}</span>
+                </div>
+                {periodSummaries.year.returnsTotal > 0 && (
+                  <div className="flex justify-between text-orange-600">
+                    <span>Storni ({periodSummaries.year.returnsCount})</span>
+                    <span className="font-bold">−€{periodSummaries.year.returnsTotal.toFixed(2)}</span>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-x-2.5 pt-1 text-[11px] text-muted-foreground">
+                  <span className="text-emerald-700 font-semibold">Cont: €{periodSummaries.year.netCash.toFixed(2)}</span>
+                  <span className="text-blue-700 font-semibold">POS: €{periodSummaries.year.netPos.toFixed(2)}</span>
+                </div>
+              </div>
+            </button>
+          </div>
+
+          {/* FILTRI RAPIDI PERIODO + SCONTO + STAMPA RESOCONTO */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button type="button" variant="outline" size="sm" onClick={applyTodayFilter} className="rounded-xl h-8 text-xs font-semibold">
+              Oggi
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={applyThisMonthFilter} className="rounded-xl h-8 text-xs font-semibold">
+              Questo Mese
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={applyThisYearFilter} className="rounded-xl h-8 text-xs font-semibold">
+              Quest&apos;Anno
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={clearDateFilter} className="rounded-xl h-8 text-xs font-semibold">
+              Tutto
+            </Button>
+            <Button
+              type="button"
+              variant={sDiscountOnly ? "default" : "outline"}
+              size="sm"
+              onClick={() => setSDiscountOnly(v => !v)}
+              className={cn(
+                "rounded-xl h-8 text-xs font-semibold",
+                sDiscountOnly && "bg-rose-600 hover:bg-rose-700 text-white"
+              )}
+            >
+              <Tag className="w-3 h-3 mr-1" /> Solo con sconto
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setPrintingDoc({
+                  kind: "sales_report",
+                  data: {
+                    periodLabel: activePeriodLabel,
+                    metrics: filteredMetrics,
+                    salesList: filteredSales,
+                    returnsList: filteredReturns,
+                  },
+                });
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className="rounded-xl h-8 text-xs font-bold ml-auto bg-secondary/10 hover:bg-secondary/20 border-secondary/30"
+            >
+              <Printer className="w-3.5 h-3.5 mr-1" /> Stampa Resoconto
+            </Button>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div className="relative sm:col-span-2">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <Input value={sSearch} onChange={e => setSSearch(e.target.value)} placeholder="Cerca in vendite (N° ricevuta, articolo, barcode, POS, contanti...)" className="pl-9 rounded-xl h-11 bg-background" />
+              <Input value={sSearch} onChange={e => setSSearch(e.target.value)} placeholder="Cerca in vendite (N° ricevuta, articolo, barcode, sconto, POS, contanti...)" className="pl-9 rounded-xl h-11 bg-background" />
             </div>
             <Select value={sPayment} onValueChange={setSPayment}>
               <SelectTrigger className="rounded-xl h-11 bg-background">
@@ -921,26 +1407,47 @@ export default function History() {
             </Select>
           </div>
           <DateFilters day={sDay} month={sMonth} year={sYear} setDay={setSDay} setMonth={setSMonth} setYear={setSYear} />
-          <div className="bg-card rounded-xl p-3 border border-border flex flex-wrap justify-between gap-2 text-sm">
-            <span className="text-muted-foreground">
-              {filteredSales.length} vendite
-              {filteredReturns.length > 0 && (
-                <span className="text-orange-700 font-semibold"> · {filteredReturns.length} {filteredReturns.length === 1 ? "storno" : "storni"}</span>
-              )}
-            </span>
-            <div className="flex flex-wrap gap-3 items-center">
-              <span className="text-xs text-emerald-700 font-semibold">
-                Contanti: €{netCashTotal.toFixed(2)}
+
+          {/* RIEPILOGO DETTAGLIATO DELLA SELEZIONE ATTUALE */}
+          <div className="bg-card rounded-xl p-3.5 border border-border space-y-2 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Resoconto: <strong className="text-foreground">{activePeriodLabel}</strong> · {filteredSales.length} vendite
+                {filteredMetrics.discountedSalesCount > 0 && (
+                  <span className="text-rose-600"> ({filteredMetrics.discountedSalesCount} con sconto)</span>
+                )}
+                {filteredReturns.length > 0 && (
+                  <span className="text-orange-700"> · {filteredReturns.length} {filteredReturns.length === 1 ? "storno" : "storni"}</span>
+                )}
               </span>
-              <span className="text-xs text-blue-700 font-semibold">
-                POS: €{netPosTotal.toFixed(2)}
+              <span className="font-black text-base text-emerald-700 dark:text-emerald-400">
+                Incasso Reale: €{filteredMetrics.netCollected.toFixed(2)}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs border-t border-border/70 pt-2">
+              <span className="text-muted-foreground">
+                Lordo: <strong className="text-foreground">€{filteredMetrics.grossBeforeDiscount.toFixed(2)}</strong>
+              </span>
+              <span className="text-rose-600 font-semibold">
+                Sconti: −€{filteredMetrics.discountsTotal.toFixed(2)}
+                {filteredMetrics.discountsTotal > 0 ? ` (${filteredMetrics.avgDiscountPct.toFixed(1)}%)` : ""}
               </span>
               {filteredReturns.length > 0 && (
-                <span className="text-xs text-orange-700 font-semibold">
-                  Storni: −€{returnsTabTotal.toFixed(2)}
+                <span className="text-orange-700 font-semibold">
+                  Storni: −€{filteredMetrics.returnsTotal.toFixed(2)}
                 </span>
               )}
-              <span className="font-bold">Incasso Netto: €{netSalesTotal.toFixed(2)}</span>
+              <span className="text-emerald-700 font-semibold">
+                Contanti: €{filteredMetrics.netCash.toFixed(2)}
+              </span>
+              <span className="text-blue-700 font-semibold">
+                POS: €{filteredMetrics.netPos.toFixed(2)}
+              </span>
+              {Math.abs(filteredMetrics.netUnspecified) > 0.009 && (
+                <span className="text-muted-foreground font-semibold">
+                  Non spec.: €{filteredMetrics.netUnspecified.toFixed(2)}
+                </span>
+              )}
             </div>
           </div>
           {salesAndReturns.length === 0 ? (

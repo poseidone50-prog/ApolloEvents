@@ -3,13 +3,14 @@ import {
   Search, SlidersHorizontal, X, RotateCcw, Package, ShoppingCart,
   PackagePlus, Truck, ScrollText, Users, UserCheck, FileText,
   Edit, Trash2, Mail, FileDown, ArrowUpDown, History as HistoryIcon,
-  CreditCard, Banknote
+  CreditCard, Banknote, Tag, AlertTriangle
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { getSaleDiscount, getSaleSubtotal } from "../utils/salesMetrics";
 
 const STANDARD_CATEGORIES = ["F2 5°C", "F2 5°D", "F2 5°E", "F3 4°"];
 
@@ -136,6 +137,7 @@ export default function AdvancedHistorySearch({
   const [selectedArticleId, setSelectedArticleId] = useState("all");
   const [supplierFilter, setSupplierFilter] = useState("all");
   const [paymentFilter, setPaymentFilter] = useState("all"); // all | contanti | pos | unspecified
+  const [discountFilter, setDiscountFilter] = useState("all"); // all | discounted | no_discount
 
   // Advanced collapsible filters
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -224,8 +226,9 @@ export default function AdvancedHistorySearch({
     if (maxAmount !== "") count++;
     if (stockFilter !== "all") count++;
     if (ddtStatus !== "all") count++;
+    if (discountFilter !== "all") count++;
     return count;
-  }, [dateFrom, dateTo, month, year, minAmount, maxAmount, stockFilter, ddtStatus]);
+  }, [dateFrom, dateTo, month, year, minAmount, maxAmount, stockFilter, ddtStatus, discountFilter]);
 
   const hasAnyFilter = useMemo(() => {
     return Boolean(
@@ -235,9 +238,10 @@ export default function AdvancedHistorySearch({
       selectedArticleId !== "all" ||
       supplierFilter !== "all" ||
       paymentFilter !== "all" ||
+      discountFilter !== "all" ||
       advancedFilterCount > 0
     );
-  }, [scope, query, categoryFilter, selectedArticleId, supplierFilter, paymentFilter, advancedFilterCount]);
+  }, [scope, query, categoryFilter, selectedArticleId, supplierFilter, paymentFilter, discountFilter, advancedFilterCount]);
 
   const resetAllFilters = () => {
     setScope("all");
@@ -247,6 +251,7 @@ export default function AdvancedHistorySearch({
     setSelectedArticleId("all");
     setSupplierFilter("all");
     setPaymentFilter("all");
+    setDiscountFilter("all");
     setDateFrom("");
     setDateTo("");
     setMonth("all");
@@ -311,9 +316,11 @@ export default function AdvancedHistorySearch({
         countsByType: {},
         summary: {
           docTotal: 0,
-          salesCount: 0, salesTotal: 0, salesCashTotal: 0, salesPosTotal: 0,
-          returnsCount: 0, returnsTotal: 0, returnsCashTotal: 0, returnsPosTotal: 0,
-          netRevenue: 0, netCash: 0, netPos: 0,
+          salesCount: 0, discountedSalesCount: 0,
+          salesSubtotal: 0, salesDiscountTotal: 0,
+          salesTotal: 0, salesCashTotal: 0, salesPosTotal: 0, salesUnspecifiedTotal: 0,
+          returnsCount: 0, returnsTotal: 0, returnsCashTotal: 0, returnsPosTotal: 0, returnsUnspecifiedTotal: 0,
+          netRevenue: 0, netCash: 0, netPos: 0, netUnspecified: 0,
           purchasesTotal: 0,
           soldQty: 0, purchasedQty: 0, returnedQty: 0, returnedNec: 0,
           stockQty: 0, stockNec: 0,
@@ -330,6 +337,7 @@ export default function AdvancedHistorySearch({
 
     const includeType = (type) => {
       if (paymentFilter !== "all" && type !== "sale" && type !== "return") return false;
+      if (discountFilter !== "all" && type !== "sale") return false;
       if (scope === "all") return true;
       // Quando si cercano le Vendite, includiamo sia le Vendite che gli Storni per mostrare storico completo e incasso netto reale
       if (scope === "sale") return type === "sale" || type === "return";
@@ -350,7 +358,9 @@ export default function AdvancedHistorySearch({
         }
         const qty = Number(a.quantity) || 0;
         if (stockFilter === "in_stock" && qty <= 0) continue;
+        if (stockFilter === "negative" && qty >= 0) continue;
         if (stockFilter === "out_of_stock" && qty !== 0) continue;
+        if (stockFilter === "under_3" && qty >= 3) continue;
         if (stockFilter === "low_stock" && (qty <= 0 || qty > 5)) continue;
 
         if (hasAmountFilter && !matchesAmountFilters(a.sale_price, amtOpts) && !matchesAmountFilters(a.purchase_price, amtOpts)) {
@@ -397,6 +407,10 @@ export default function AdvancedHistorySearch({
         if (paymentFilter === "contanti" && !isCash) continue;
         if (paymentFilter === "unspecified" && (isPos || isCash)) continue;
 
+        const saleDisc = getSaleDiscount(s);
+        if (discountFilter === "discounted" && saleDisc <= 0.009) continue;
+        if (discountFilter === "no_discount" && saleDisc > 0.009) continue;
+
         const items = s.items || [];
         // Check item-level dropdown constraints
         const matchingItems = items.filter(it =>
@@ -406,7 +420,7 @@ export default function AdvancedHistorySearch({
         );
         if ((hasItemConstraint || selectedSupplierObj) && matchingItems.length === 0) continue;
 
-        const pmSearchStr = isPos ? "carta pos bancomat" : isCash ? "contanti cash" : "";
+        const pmSearchStr = `${isPos ? "carta pos bancomat" : isCash ? "contanti cash" : ""} ${saleDisc > 0.009 ? "sconto scontato" : ""}`.trim();
         if (q) {
           const numMatch = norm(s.sale_number).includes(q);
           const pmMatch = pmSearchStr.includes(q);
@@ -745,20 +759,26 @@ export default function AdvancedHistorySearch({
       counts[r._type] = (counts[r._type] || 0) + 1;
     }
 
-    // Summary stats (incassi al netto degli storni)
+    // Summary stats (incassi reali al netto di sconti e storni)
     const sum = {
       docTotal: 0,
       salesCount: 0,
+      discountedSalesCount: 0,
+      salesSubtotal: 0,
+      salesDiscountTotal: 0,
       salesTotal: 0,
       salesCashTotal: 0,
       salesPosTotal: 0,
+      salesUnspecifiedTotal: 0,
       returnsCount: 0,
       returnsTotal: 0,
       returnsCashTotal: 0,
       returnsPosTotal: 0,
+      returnsUnspecifiedTotal: 0,
       netRevenue: 0,
       netCash: 0,
       netPos: 0,
+      netUnspecified: 0,
       purchasesTotal: 0,
       soldQty: 0,
       purchasedQty: 0,
@@ -770,11 +790,17 @@ export default function AdvancedHistorySearch({
     for (const r of results) {
       if (r._type === "sale") {
         const t = Number(r.total) || 0;
+        const disc = getSaleDiscount(r);
+        const sub = getSaleSubtotal(r);
         const pm = norm(r.payment_method);
         sum.salesCount += 1;
+        if (disc > 0.009) sum.discountedSalesCount += 1;
+        sum.salesSubtotal += sub;
+        sum.salesDiscountTotal += disc;
         sum.salesTotal += t;
         if (pm === "contanti" || pm === "cash") sum.salesCashTotal += t;
         else if (pm === "pos" || pm === "carta") sum.salesPosTotal += t;
+        else sum.salesUnspecifiedTotal += t;
         sum.docTotal += t;
         sum.soldQty += Number(r._matchedQty) || 0;
       } else if (r._type === "return") {
@@ -784,6 +810,7 @@ export default function AdvancedHistorySearch({
         sum.returnsTotal += t;
         if (pm === "contanti" || pm === "cash") sum.returnsCashTotal += t;
         else if (pm === "pos" || pm === "carta") sum.returnsPosTotal += t;
+        else sum.returnsUnspecifiedTotal += t;
         sum.docTotal -= t;
         sum.returnedQty += Number(r._matchedQty) || 0;
         sum.returnedNec += Number(r._matchedNec) || 0;
@@ -794,17 +821,19 @@ export default function AdvancedHistorySearch({
       } else if (r._type === "ddt" || r._type === "invoice" || r._type === "contract") {
         sum.docTotal += Number(r.total) || 0;
       } else if (r._type === "article") {
+        const posQty = Math.max(0, Number(r.quantity) || 0);
         sum.stockQty += Number(r.quantity) || 0;
-        sum.stockNec += (Number(r.nec_kg) || 0) * (Number(r.quantity) || 0);
+        sum.stockNec += (Number(r.nec_kg) || 0) * posQty;
       }
     }
     sum.netRevenue = sum.salesTotal - sum.returnsTotal;
     sum.netCash = sum.salesCashTotal - sum.returnsCashTotal;
     sum.netPos = sum.salesPosTotal - sum.returnsPosTotal;
+    sum.netUnspecified = sum.salesUnspecifiedTotal - sum.returnsUnspecifiedTotal;
 
     return { allMatches: results, countsByType: counts, summary: sum };
   }, [
-    hasAnyFilter, scope, searchField, query, categoryFilter, selectedArticleObj, selectedSupplierObj, paymentFilter,
+    hasAnyFilter, scope, searchField, query, categoryFilter, selectedArticleObj, selectedSupplierObj, paymentFilter, discountFilter,
     dateFrom, dateTo, month, year, minAmount, maxAmount, stockFilter, ddtStatus, sortBy,
     articles, sales, returns, purchases, ddts, invoices, contracts, suppliers, customers, articleLookups
   ]);
@@ -1029,8 +1058,8 @@ export default function AdvancedHistorySearch({
               </div>
             </div>
 
-            {/* Importi, Giacenza, Stato DDT, Ordinamento */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            {/* Importi, Giacenza, Sconto, Stato DDT, Ordinamento */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
               <div className="space-y-1">
                 <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">Importo Min (€)</Label>
                 <Input type="number" step="0.01" min="0" placeholder="0.00" value={minAmount} onChange={e => setMinAmount(e.target.value)} className="rounded-xl h-9 bg-background text-xs" />
@@ -1040,14 +1069,27 @@ export default function AdvancedHistorySearch({
                 <Input type="number" step="0.01" min="0" placeholder="∞" value={maxAmount} onChange={e => setMaxAmount(e.target.value)} className="rounded-xl h-9 bg-background text-xs" />
               </div>
               <div className="space-y-1">
+                <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">Sconti Vendite</Label>
+                <Select value={discountFilter} onValueChange={setDiscountFilter}>
+                  <SelectTrigger className="rounded-xl h-9 bg-background text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Tutte</SelectItem>
+                    <SelectItem value="discounted">Solo con sconto</SelectItem>
+                    <SelectItem value="no_discount">Senza sconto</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
                 <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">Giacenza Articoli</Label>
                 <Select value={stockFilter} onValueChange={setStockFilter}>
                   <SelectTrigger className="rounded-xl h-9 bg-background text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Tutte</SelectItem>
-                    <SelectItem value="in_stock">Disponibili (&gt; 0)</SelectItem>
-                    <SelectItem value="low_stock">Scorta bassa (1–5)</SelectItem>
+                    <SelectItem value="under_3">Sottoscorta / &lt; 3 pz</SelectItem>
+                    <SelectItem value="negative">Sottoscorta (&lt; 0)</SelectItem>
                     <SelectItem value="out_of_stock">Esauriti (0)</SelectItem>
+                    <SelectItem value="low_stock">Scorta bassa (1–5)</SelectItem>
+                    <SelectItem value="in_stock">Disponibili (&gt; 0)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1062,7 +1104,7 @@ export default function AdvancedHistorySearch({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1 col-span-2 sm:col-span-1">
+              <div className="space-y-1">
                 <Label className="text-[11px] uppercase tracking-wider text-muted-foreground flex items-center gap-1">
                   <ArrowUpDown className="w-3 h-3" /> Ordina per
                 </Label>
@@ -1105,6 +1147,12 @@ export default function AdvancedHistorySearch({
             </Button>
             <Button variant="outline" size="sm" className="rounded-xl text-xs" onClick={() => { setScope("sale"); setPaymentFilter("pos"); }}>
               <CreditCard className="w-3.5 h-3.5 mr-1 text-blue-600" /> Vendite Carta / POS
+            </Button>
+            <Button variant="outline" size="sm" className="rounded-xl text-xs" onClick={() => { setScope("sale"); setDiscountFilter("discounted"); }}>
+              <Tag className="w-3.5 h-3.5 mr-1 text-rose-600" /> Vendite con Sconto
+            </Button>
+            <Button variant="outline" size="sm" className="rounded-xl text-xs" onClick={() => { setScope("article"); setStockFilter("under_3"); setSortBy("stock_asc"); }}>
+              <AlertTriangle className="w-3.5 h-3.5 mr-1 text-amber-600" /> Sottoscorta (&lt; 3 pz)
             </Button>
             <Button variant="outline" size="sm" className="rounded-xl text-xs" onClick={() => setScope("return")}>
               <RotateCcw className="w-3.5 h-3.5 mr-1 text-orange-600" /> Merce Stornata / Resi ({returns.length})
@@ -1176,11 +1224,18 @@ export default function AdvancedHistorySearch({
               {summary.salesCount > 0 && (
                 <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                   <span>
-                    Incasso Netto: <strong className="text-emerald-600">€{summary.netRevenue.toFixed(2)}</strong>
+                    Incasso Reale: <strong className="text-emerald-600">€{summary.netRevenue.toFixed(2)}</strong>
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    · Lordo: <strong className="text-foreground">€{summary.salesSubtotal.toFixed(2)}</strong>
+                  </span>
+                  <span className="text-xs text-rose-600 font-semibold">
+                    · Sconti: −€{summary.salesDiscountTotal.toFixed(2)}
+                    {summary.discountedSalesCount > 0 ? ` (${summary.discountedSalesCount})` : ""}
                   </span>
                   {summary.returnsCount > 0 && (
-                    <span className="text-xs text-muted-foreground">
-                      (Vendite: €{summary.salesTotal.toFixed(2)} · Storni: <strong className="text-orange-600">−€{summary.returnsTotal.toFixed(2)}</strong>)
+                    <span className="text-xs text-orange-600 font-semibold">
+                      · Storni: −€{summary.returnsTotal.toFixed(2)}
                     </span>
                   )}
                   {(summary.salesCashTotal > 0 || summary.returnsCashTotal > 0) && (
@@ -1188,6 +1243,9 @@ export default function AdvancedHistorySearch({
                   )}
                   {(summary.salesPosTotal > 0 || summary.returnsPosTotal > 0) && (
                     <span className="text-xs text-blue-700 font-semibold">· POS: €{summary.netPos.toFixed(2)}</span>
+                  )}
+                  {Math.abs(summary.netUnspecified) > 0.009 && (
+                    <span className="text-xs text-muted-foreground font-semibold">· Non spec.: €{summary.netUnspecified.toFixed(2)}</span>
                   )}
                   {summary.soldQty > 0 && (
                     <span className="text-xs">

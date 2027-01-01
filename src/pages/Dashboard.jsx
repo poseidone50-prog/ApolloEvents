@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { base44 } from "@/api/base44Client";
-import { Package, ShoppingCart, Users, TrendingUp, ArrowRight } from "lucide-react";
+import { Package, ShoppingCart, Users, TrendingUp, ArrowRight, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import NecBadge from "../components/NecBadge";
 import { format } from "date-fns";
 import { it } from "date-fns/locale";
 import StatCard from "../components/StatCard";
+import { computeRevenueMetrics, getSaleDiscount, isLowStock } from "../utils/salesMetrics";
 
 export default function Dashboard() {
   const [articles, setArticles] = useState([]);
@@ -38,8 +39,14 @@ export default function Dashboard() {
   }, []);
 
   const totalArticles = articles.length;
-  const totalStock = articles.reduce((sum, a) => sum + (a.quantity || 0), 0);
-  const todayStr = new Date().toDateString();
+  const totalStock = articles.reduce((sum, a) => sum + Math.max(0, Number(a.quantity) || 0), 0);
+  const lowStockCount = articles.filter((a) => isLowStock(a, 3)).length;
+
+  const now = new Date();
+  const todayStr = now.toDateString();
+  const curMonth = now.getMonth();
+  const curYear = now.getFullYear();
+
   const todaySales = sales.filter((s) => {
     const d = new Date(s.closed_at || s.created_date);
     return !isNaN(d.getTime()) && d.toDateString() === todayStr;
@@ -48,9 +55,26 @@ export default function Dashboard() {
     const d = new Date(r.returned_at || r.created_date);
     return !isNaN(d.getTime()) && d.toDateString() === todayStr;
   });
-  const todayGrossRevenue = todaySales.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
-  const todayReturnsTotal = todayReturns.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
-  const todayRevenue = todayGrossRevenue - todayReturnsTotal;
+  const monthSales = sales.filter((s) => {
+    const d = new Date(s.closed_at || s.created_date);
+    return !isNaN(d.getTime()) && d.getFullYear() === curYear && d.getMonth() === curMonth;
+  });
+  const monthReturns = returns.filter((r) => {
+    const d = new Date(r.returned_at || r.created_date);
+    return !isNaN(d.getTime()) && d.getFullYear() === curYear && d.getMonth() === curMonth;
+  });
+  const yearSales = sales.filter((s) => {
+    const d = new Date(s.closed_at || s.created_date);
+    return !isNaN(d.getTime()) && d.getFullYear() === curYear;
+  });
+  const yearReturns = returns.filter((r) => {
+    const d = new Date(r.returned_at || r.created_date);
+    return !isNaN(d.getTime()) && d.getFullYear() === curYear;
+  });
+
+  const todayMetrics = computeRevenueMetrics(todaySales, todayReturns);
+  const monthMetrics = computeRevenueMetrics(monthSales, monthReturns);
+  const yearMetrics = computeRevenueMetrics(yearSales, yearReturns);
 
   if (loading) {
     return (
@@ -95,17 +119,71 @@ export default function Dashboard() {
         <StatCard icon={Users} label="Fornitori" value={suppliers.length} />
       </div>
 
-      {/* Revenue today */}
-      <div className="bg-card rounded-xl p-4 shadow-sm border border-border">
-        <p className="text-xs text-muted-foreground uppercase tracking-wider font-medium">Incasso Oggi (Netto)</p>
-        <p className="text-3xl font-extrabold mt-1">€ {todayRevenue.toFixed(2)}</p>
-        {todayReturns.length > 0 && (
-          <p className="text-xs text-muted-foreground mt-1">
-            Vendite: € {todayGrossRevenue.toFixed(2)} · Storni ({todayReturns.length}):{" "}
-            <span className="text-orange-600 font-semibold">−€ {todayReturnsTotal.toFixed(2)}</span>
-          </p>
-        )}
+      {/* Revenue today / month / year */}
+      <div className="bg-card rounded-xl p-4 shadow-sm border border-border space-y-3">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <p className="text-xs text-muted-foreground uppercase tracking-wider font-medium">Incasso Reale Oggi</p>
+            <p className="text-3xl font-extrabold mt-1 text-emerald-700 dark:text-emerald-400">
+              € {todayMetrics.netCollected.toFixed(2)}
+            </p>
+          </div>
+          <Link to="/history" className="text-xs text-secondary font-semibold hover:underline">
+            Resoconti →
+          </Link>
+        </div>
+
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <span>Lordo: <strong className="text-foreground">€ {todayMetrics.grossBeforeDiscount.toFixed(2)}</strong></span>
+          <span className="text-rose-600 font-semibold">
+            Sconti oggi: −€ {todayMetrics.discountsTotal.toFixed(2)}
+          </span>
+          {todayMetrics.returnsCount > 0 && (
+            <span className="text-orange-600 font-semibold">
+              Storni ({todayMetrics.returnsCount}): −€ {todayMetrics.returnsTotal.toFixed(2)}
+            </span>
+          )}
+          <span className="text-emerald-700 font-semibold">Contanti: € {todayMetrics.netCash.toFixed(2)}</span>
+          <span className="text-blue-700 font-semibold">POS: € {todayMetrics.netPos.toFixed(2)}</span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border text-xs">
+          <div className="bg-muted/40 rounded-lg p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">
+              Mese ({format(now, "MMMM", { locale: it })})
+            </p>
+            <p className="font-extrabold text-sm text-foreground mt-0.5">€ {monthMetrics.netCollected.toFixed(2)}</p>
+            <p className="text-[11px] text-rose-600 font-medium">Sconti: −€ {monthMetrics.discountsTotal.toFixed(2)}</p>
+          </div>
+          <div className="bg-muted/40 rounded-lg p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">
+              Anno {curYear}
+            </p>
+            <p className="font-extrabold text-sm text-foreground mt-0.5">€ {yearMetrics.netCollected.toFixed(2)}</p>
+            <p className="text-[11px] text-rose-600 font-medium">Sconti: −€ {yearMetrics.discountsTotal.toFixed(2)}</p>
+          </div>
+        </div>
       </div>
+
+      {/* Low stock alert */}
+      {lowStockCount > 0 && (
+        <Link to="/low-stock" className="block">
+          <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-xl p-3.5 flex items-center justify-between gap-3 hover:bg-amber-100/70 transition-colors">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+              <div>
+                <p className="font-bold text-sm text-amber-950 dark:text-amber-200">
+                  {lowStockCount} {lowStockCount === 1 ? "articolo sottoscorta" : "articoli sottoscorta"} (&lt; 3 pz)
+                </p>
+                <p className="text-xs text-amber-800 dark:text-amber-300">
+                  Tocca per verificare giacenze negative, esaurite o sotto i 3 pezzi
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-amber-700 shrink-0" />
+          </div>
+        </Link>
+      )}
 
       {/* Quick Actions */}
       <div className="space-y-3">
@@ -141,17 +219,23 @@ export default function Dashboard() {
             <Link to="/history" className="text-xs text-secondary font-medium">Vedi tutte →</Link>
           </div>
           <div className="space-y-2">
-            {sales.slice(0, 5).map((sale) => (
-              <div key={sale.id} className="bg-card rounded-xl p-3 border border-border flex items-center justify-between">
-                <div>
-                  <p className="font-semibold text-sm">Vendita #{sale.sale_number}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {new Date(sale.closed_at || sale.created_date).toLocaleDateString("it-IT")} - {(sale.items || []).length} articoli
-                  </p>
+            {sales.slice(0, 5).map((sale) => {
+              const disc = getSaleDiscount(sale);
+              return (
+                <div key={sale.id} className="bg-card rounded-xl p-3 border border-border flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-sm">Vendita #{sale.sale_number}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {new Date(sale.closed_at || sale.created_date).toLocaleDateString("it-IT")} - {(sale.items || []).length} articoli
+                      {disc > 0.009 && (
+                        <span className="ml-1.5 text-rose-600 font-semibold">· Sconto −€{disc.toFixed(2)}</span>
+                      )}
+                    </p>
+                  </div>
+                  <span className="font-bold text-sm">€ {(Number(sale.total) || 0).toFixed(2)}</span>
                 </div>
-                <span className="font-bold text-sm">€ {(sale.total || 0).toFixed(2)}</span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

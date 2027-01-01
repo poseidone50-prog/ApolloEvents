@@ -57,10 +57,10 @@ function NecBar({ label, current, max, color, lightColor, textColor }) {
 }
 
 export default function NecBadge({ articles = [], className }) {
-  const totalNec = articles.reduce((sum, a) => sum + ((a.nec_kg || 0) * (a.quantity || 0)), 0);
+  const totalNec = articles.reduce((sum, a) => sum + ((Number(a.nec_kg) || 0) * Math.max(0, Number(a.quantity) || 0)), 0);
   const limits = NEC_LIMITS.map(limit => ({
     ...limit,
-    current: articles.filter(limit.match).reduce((sum, a) => sum + ((a.nec_kg || 0) * (a.quantity || 0)), 0),
+    current: articles.filter(limit.match).reduce((sum, a) => sum + ((Number(a.nec_kg) || 0) * Math.max(0, Number(a.quantity) || 0)), 0),
   }));
 
   return (

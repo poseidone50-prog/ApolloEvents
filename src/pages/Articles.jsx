@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { base44 } from "@/api/base44Client";
-import { Plus, Search, Edit, Trash2, Package } from "lucide-react";
+import { Plus, Search, Edit, Trash2, Package, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import ArticleForm from "../components/ArticleForm";
 import { cn } from "@/lib/utils";
+import { isLowStock } from "../utils/salesMetrics";
 
 const categoryColors = {
   "F2 5°C": "bg-blue-100 text-blue-700",
@@ -23,7 +25,7 @@ export default function Articles() {
 
   const loadArticles = async () => {
     setLoading(true);
-    const data = await base44.entities.Article.list("-updated_date", 200);
+    const data = await base44.entities.Article.list("-updated_date", 5000);
     setArticles(data);
     setLoading(false);
   };
@@ -43,16 +45,33 @@ export default function Articles() {
     (a.supplier_name || "").toLowerCase().includes(search.toLowerCase())
   );
 
+  const lowStockCount = articles.filter(a => isLowStock(a, 3)).length;
+
   return (
     <div className="space-y-4 pb-20 md:pb-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-extrabold tracking-tight">Articoli</h1>
-        <Button
-          onClick={() => { setEditing(null); setShowForm(true); }}
-          className="bg-secondary hover:bg-secondary/90 text-secondary-foreground rounded-xl"
-        >
-          <Plus className="w-4 h-4 mr-1" /> Nuovo
-        </Button>
+        <div className="flex items-center gap-2">
+          <Link to="/low-stock">
+            <Button
+              variant="outline"
+              size="sm"
+              className={cn(
+                "rounded-xl font-bold h-10",
+                lowStockCount > 0 && "border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+              )}
+            >
+              <AlertTriangle className="w-4 h-4 mr-1 text-amber-600" />
+              Sottoscorta ({lowStockCount})
+            </Button>
+          </Link>
+          <Button
+            onClick={() => { setEditing(null); setShowForm(true); }}
+            className="bg-secondary hover:bg-secondary/90 text-secondary-foreground rounded-xl h-10"
+          >
+            <Plus className="w-4 h-4 mr-1" /> Nuovo
+          </Button>
+        </div>
       </div>
 
       <div className="relative">
@@ -93,7 +112,18 @@ export default function Articles() {
                     <span className="font-semibold text-foreground">Vend: €{(article.sale_price || 0).toFixed(2)}</span>
                     <span>IVA: {article.vat_rate || 22}%</span>
                     <span>NEC: {(article.nec_kg || 0).toFixed(3)} kg</span>
-                    <span className="font-semibold">Q.tà: {article.quantity || 0}</span>
+                    <span className={cn(
+                      "font-bold",
+                      (Number(article.quantity) || 0) < 0
+                        ? "text-red-600"
+                        : (Number(article.quantity) || 0) === 0
+                          ? "text-orange-600"
+                          : (Number(article.quantity) || 0) < 3
+                            ? "text-amber-600"
+                            : "text-emerald-600"
+                    )}>
+                      Q.tà: {Number(article.quantity) || 0}
+                    </span>
                   </div>
                 </div>
                 <div className="flex gap-1 shrink-0">

@@ -4,9 +4,11 @@ import { X, Plus, Minus, Trash2, Check, Search, Printer, CreditCard, Banknote } 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
+import { getSaleDiscount } from "../utils/salesMetrics";
 
 export default function SaleEditModal({ sale, articles, onClose, onSave, onPreview }) {
   const [items, setItems] = useState(sale.items ? sale.items.map(i => ({ ...i })) : []);
+  const [discount, setDiscount] = useState(getSaleDiscount(sale));
   const [paymentMethod, setPaymentMethod] = useState(sale.payment_method || "");
   const [barcode, setBarcode] = useState("");
   const [saving, setSaving] = useState(false);
@@ -65,11 +67,14 @@ export default function SaleEditModal({ sale, articles, onClose, onSave, onPrevi
   const removeItem = (idx) => setItems(prev => prev.filter((_, i) => i !== idx));
 
   const subtotal = items.reduce((s, i) => s + (Number(i.total) || 0), 0);
-  const vatTotal = items.reduce((s, i) => {
+  const effectiveDiscount = Math.min(subtotal, Math.max(0, Number(discount) || 0));
+  const total = Math.max(0, subtotal - effectiveDiscount);
+  const rawVatTotal = items.reduce((s, i) => {
     const t = Number(i.total) || 0;
     const vr = Number(i.vat_rate) || 22;
     return s + (t * (vr / 100) / (1 + vr / 100));
   }, 0);
+  const vatTotal = subtotal > 0 ? rawVatTotal * (total / subtotal) : 0;
 
   const findArticle = (item) => {
     if (item.article_id) {
@@ -105,7 +110,7 @@ export default function SaleEditModal({ sale, articles, onClose, onSave, onPrevi
           const art = articles.find(a => a.id === artId);
           if (art) {
             await base44.entities.Article.update(artId, {
-              quantity: Math.max(0, (Number(art.quantity) || 0) + diff),
+              quantity: (Number(art.quantity) || 0) + diff,
             });
           }
         }
@@ -114,8 +119,9 @@ export default function SaleEditModal({ sale, articles, onClose, onSave, onPrevi
       await base44.entities.Sale.update(sale.id, {
         items,
         subtotal,
+        discount: effectiveDiscount,
         vat_total: vatTotal,
-        total: subtotal,
+        total,
         ...(paymentMethod ? { payment_method: paymentMethod } : {}),
       });
       toast.success("Vendita e giacenze aggiornate!");
@@ -148,7 +154,7 @@ export default function SaleEditModal({ sale, articles, onClose, onSave, onPrevi
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => onPreview({ ...sale, items, subtotal, vat_total: vatTotal, total: subtotal, payment_method: paymentMethod || sale.payment_method })}
+                onClick={() => onPreview({ ...sale, items, subtotal, discount: effectiveDiscount, vat_total: vatTotal, total, payment_method: paymentMethod || sale.payment_method })}
                 className="rounded-xl font-bold"
               >
                 <Printer className="w-4 h-4 mr-1" /> Stampa
@@ -232,9 +238,32 @@ export default function SaleEditModal({ sale, articles, onClose, onSave, onPrevi
             ))}
           </div>
 
-          <div className="border-t border-border pt-3 space-y-1 text-sm">
-            <div className="flex justify-between text-muted-foreground"><span>IVA inclusa</span><span>€{vatTotal.toFixed(2)}</span></div>
-            <div className="flex justify-between font-bold text-base"><span>Totale</span><span>€{subtotal.toFixed(2)}</span></div>
+          <div className="border-t border-border pt-3 space-y-2 text-sm">
+            <div className="flex justify-between text-muted-foreground">
+              <span>Subtotale (lordo)</span>
+              <span>€{subtotal.toFixed(2)}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground font-medium">Sconto (€)</span>
+              <Input
+                type="number"
+                value={discount === 0 ? "" : discount}
+                onChange={e => setDiscount(Math.max(0, Number(e.target.value) || 0))}
+                placeholder="0.00"
+                min="0"
+                max={subtotal}
+                step="0.5"
+                className="w-28 h-8 text-right rounded-lg font-mono font-bold"
+              />
+            </div>
+            <div className="flex justify-between text-muted-foreground">
+              <span>IVA inclusa</span>
+              <span>€{vatTotal.toFixed(2)}</span>
+            </div>
+            <div className="flex justify-between font-bold text-base pt-1 border-t border-border">
+              <span>Totale Incassato</span>
+              <span className="text-emerald-600">€{total.toFixed(2)}</span>
+            </div>
           </div>
 
           <Button onClick={handleSave} disabled={saving} className="w-full h-12 rounded-xl bg-secondary hover:bg-secondary/90 text-secondary-foreground font-bold">

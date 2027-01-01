@@ -17,6 +17,7 @@ import Documents from './pages/Documents';
 import Login from './pages/Login';
 import Settings from './pages/Settings';
 import PublicContractPdf from './pages/PublicContractPdf';
+import LowStock from './pages/LowStock';
 
 const AuthenticatedApp = () => {
   const { isLoadingAuth, isLoadingPublicSettings, authError, navigateToLogin } = useAuth();
@@ -46,6 +47,7 @@ const AuthenticatedApp = () => {
         <Route path="/suppliers" element={<Suppliers />} />
         <Route path="/pos" element={<PointOfSale />} />
         <Route path="/history" element={<History />} />
+        <Route path="/low-stock" element={<LowStock />} />
         <Route path="/purchase-invoice" element={<PurchaseInvoice />} />
         <Route path="/documents" element={<Documents />} />
         <Route path="/settings" element={<Settings />} />
