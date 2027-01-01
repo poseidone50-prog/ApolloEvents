@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { getSaleDiscount, getSaleSubtotal } from "../utils/salesMetrics";
+import { getSaleDiscount, getSaleSubtotal, normalizePaymentMethod, formatPaymentMethodLabel } from "../utils/salesMetrics";
 
 const STANDARD_CATEGORIES = ["F2 5°C", "F2 5°D", "F2 5°E", "F3 4°"];
 
@@ -336,7 +336,7 @@ export default function AdvancedHistorySearch({
     const hasItemConstraint = Boolean(categoryFilter !== "all" || selectedArticleObj);
 
     const includeType = (type) => {
-      if (paymentFilter !== "all" && type !== "sale" && type !== "return") return false;
+      if (paymentFilter !== "all" && type !== "sale" && type !== "return" && type !== "invoice") return false;
       if (discountFilter !== "all" && type !== "sale") return false;
       if (scope === "all") return true;
       // Quando si cercano le Vendite, includiamo sia le Vendite che gli Storni per mostrare storico completo e incasso netto reale
@@ -400,12 +400,10 @@ export default function AdvancedHistorySearch({
         if (!matchesDateFilters(sDate, dateOpts)) continue;
         if (!matchesAmountFilters(s.total, amtOpts)) continue;
 
-        const pm = norm(s.payment_method);
-        const isPos = pm === "pos" || pm === "carta";
-        const isCash = pm === "contanti" || pm === "cash";
-        if (paymentFilter === "pos" && !isPos) continue;
-        if (paymentFilter === "contanti" && !isCash) continue;
-        if (paymentFilter === "unspecified" && (isPos || isCash)) continue;
+        const pm = normalizePaymentMethod(s.payment_method);
+        const isPos = pm === "pos";
+        const isCash = pm === "contanti";
+        if (paymentFilter !== "all" && pm !== paymentFilter) continue;
 
         const saleDisc = getSaleDiscount(s);
         if (discountFilter === "discounted" && saleDisc <= 0.009) continue;
@@ -462,12 +460,10 @@ export default function AdvancedHistorySearch({
         if (!matchesDateFilters(rDate, dateOpts)) continue;
         if (!matchesAmountFilters(ret.total, amtOpts)) continue;
 
-        const pm = norm(ret.payment_method);
-        const isPos = pm === "pos" || pm === "carta";
-        const isCash = pm === "contanti" || pm === "cash";
-        if (paymentFilter === "pos" && !isPos) continue;
-        if (paymentFilter === "contanti" && !isCash) continue;
-        if (paymentFilter === "unspecified" && (isPos || isCash)) continue;
+        const pm = normalizePaymentMethod(ret.payment_method);
+        const isPos = pm === "pos";
+        const isCash = pm === "contanti";
+        if (paymentFilter !== "all" && pm !== paymentFilter) continue;
 
         const items = ret.items || [];
         const matchingItems = items.filter(it =>
@@ -626,6 +622,9 @@ export default function AdvancedHistorySearch({
         const iDate = inv.docDate || inv.created_date;
         if (!matchesDateFilters(iDate, dateOpts)) continue;
         if (!matchesAmountFilters(inv.total, amtOpts)) continue;
+
+        const invPm = normalizePaymentMethod(inv.payment_method);
+        if (paymentFilter !== "all" && invPm !== paymentFilter) continue;
 
         const items = inv.items || [];
         const matchingItems = items.filter(it =>
@@ -1008,7 +1007,7 @@ export default function AdvancedHistorySearch({
           </div>
 
           <div className="space-y-1">
-            <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">Pagamento (Vendite)</Label>
+            <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">Pagamento</Label>
             <Select value={paymentFilter} onValueChange={setPaymentFilter}>
               <SelectTrigger className="rounded-xl h-10 bg-background">
                 <SelectValue placeholder="Tutti i pagamenti" />
@@ -1017,6 +1016,7 @@ export default function AdvancedHistorySearch({
                 <SelectItem value="all">Tutti i pagamenti</SelectItem>
                 <SelectItem value="contanti">Contanti</SelectItem>
                 <SelectItem value="pos">Carta / POS</SelectItem>
+                <SelectItem value="bonifico">Bonifico</SelectItem>
                 <SelectItem value="unspecified">Non specificato</SelectItem>
               </SelectContent>
             </Select>
@@ -1432,7 +1432,14 @@ export default function AdvancedHistorySearch({
                     <div key={`inv-${item.id}`} className="bg-card rounded-xl border border-border shadow-sm p-4 space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <div className="mb-1">{TypeBadge}</div>
+                          <div className="mb-1 flex items-center gap-1.5 flex-wrap">
+                            {TypeBadge}
+                            {item.payment_method && (
+                              <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200">
+                                {formatPaymentMethodLabel(item.payment_method)}
+                              </span>
+                            )}
+                          </div>
                           <p className="font-semibold">Fattura N° {item.docNumber || "—"}</p>
                           <p className="text-xs text-muted-foreground">
                             {safeFormatDate(item.docDate || item.created_date)} · Cliente: {item.customer?.name || "—"} · {(item.items || []).length} articoli

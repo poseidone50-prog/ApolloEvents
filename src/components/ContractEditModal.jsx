@@ -160,7 +160,7 @@ export default function ContractEditModal({ contract, onClose, onSave }) {
                   const currentBalance = Math.max(0, ((form.total || 0) - (form.discount || 0)) - (Array.isArray(form.deposits) ? form.deposits.reduce((acc, d) => acc + (d.amount || 0), 0) : 0));
                   if (currentBalance > 0) {
                     const deps = Array.isArray(form.deposits) ? [...form.deposits] : [];
-                    deps.push({ date: new Date().toISOString().slice(0, 10), amount: currentBalance });
+                    deps.push({ date: new Date().toISOString().slice(0, 10), amount: currentBalance, payment_method: "contanti" });
                     set("deposits", deps);
                   }
                 }} className="h-7 text-[10px] px-2.5 bg-emerald-100/50 hover:bg-emerald-200/50 text-emerald-700 border border-emerald-200 rounded-md font-bold transition-colors">
@@ -168,7 +168,7 @@ export default function ContractEditModal({ contract, onClose, onSave }) {
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => {
                   const deps = Array.isArray(form.deposits) ? [...form.deposits] : [];
-                  deps.push({ date: new Date().toISOString().slice(0, 10), amount: 0 });
+                  deps.push({ date: new Date().toISOString().slice(0, 10), amount: 0, payment_method: "contanti" });
                   set("deposits", deps);
                 }} className="h-7 text-[10px] px-2.5 bg-white shadow-sm hover:bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md font-bold transition-colors">
                   + ACCONTO
@@ -177,20 +177,38 @@ export default function ContractEditModal({ contract, onClose, onSave }) {
             </div>
 
             {Array.isArray(form.deposits) && form.deposits.length > 0 ? (
-              <div className="space-y-2 max-h-32 overflow-y-auto pr-1">
+              <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
                 {form.deposits.map((d, i) => (
-                  <div key={i} className="flex gap-2 items-center bg-muted/30 p-2 rounded-lg border border-border/50">
+                  <div key={i} className="flex flex-wrap sm:flex-nowrap gap-1.5 items-center bg-muted/30 p-2 rounded-lg border border-border/50">
                     <Input type="date" value={d.date} onChange={e => {
                       const copy = [...form.deposits];
-                      copy[i].date = e.target.value;
+                      copy[i] = { ...copy[i], date: e.target.value };
                       set("deposits", copy);
                     }} className="h-8 text-xs rounded-md w-32" />
-                    <Input type="number" value={d.amount} onChange={e => {
+                    <Select
+                      value={d.payment_method || "unspecified"}
+                      onValueChange={v => {
+                        const copy = [...form.deposits];
+                        copy[i] = { ...copy[i], payment_method: v === "unspecified" ? "" : v };
+                        set("deposits", copy);
+                      }}
+                    >
+                      <SelectTrigger className="h-8 text-xs rounded-md w-28 bg-background">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="contanti">Contanti</SelectItem>
+                        <SelectItem value="pos">Carta / POS</SelectItem>
+                        <SelectItem value="bonifico">Bonifico</SelectItem>
+                        <SelectItem value="unspecified">Non spec.</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Input type="number" step="0.01" value={d.amount} onChange={e => {
                       const copy = [...form.deposits];
-                      copy[i].amount = parseFloat(e.target.value) || 0;
+                      copy[i] = { ...copy[i], amount: parseFloat(e.target.value) || 0 };
                       set("deposits", copy);
-                    }} className="h-8 text-xs rounded-md flex-1 text-right font-bold text-emerald-600" />
-                    <button onClick={() => {
+                    }} className="h-8 text-xs rounded-md flex-1 min-w-[70px] text-right font-bold text-emerald-600" />
+                    <button type="button" onClick={() => {
                       const copy = form.deposits.filter((_, idx) => idx !== i);
                       set("deposits", copy);
                     }} className="text-destructive p-1 hover:bg-destructive/10 rounded"><Trash2 className="w-3 h-3" /></button>

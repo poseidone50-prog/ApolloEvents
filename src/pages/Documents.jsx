@@ -2,7 +2,8 @@ import { useEffect, useState, useRef } from "react";
 import { base44 } from "@/api/base44Client";
 import {
   FileText, Truck, Search, Trash2, Printer, Plus, ScrollText,
-  Save, FolderOpen, PackagePlus, ShoppingCart, UserPlus, Edit
+  Save, FolderOpen, PackagePlus, ShoppingCart, UserPlus, Edit,
+  Banknote, CreditCard, Landmark
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,6 +58,8 @@ function DocumentForm({ type }) {
   // Solo per DDT
   const [causale, setCausale] = useState("Vendita");
   const [vettore, setVettore] = useState("");
+  // Metodo pagamento (solo per Fattura di vendita)
+  const [paymentMethod, setPaymentMethod] = useState("bonifico");
   // DDT links
   const [invoiceIssued, setInvoiceIssued] = useState(false);
   const [receiptIssued, setReceiptIssued] = useState(false);
@@ -273,6 +276,7 @@ function DocumentForm({ type }) {
       setNotes("");
       setCausale("Vendita");
       setVettore("");
+      setPaymentMethod("bonifico");
       setInvoiceIssued(false);
       setReceiptIssued(false);
       setLinkedInvoiceNumber("");
@@ -296,6 +300,7 @@ function DocumentForm({ type }) {
       setNotes(d.notes || "");
       setCausale(d.causale || "Vendita");
       setVettore(d.vettore || "");
+      setPaymentMethod(d.payment_method || "");
       setInvoiceIssued(Boolean(d.invoice_issued));
       setReceiptIssued(Boolean(d.receipt_issued));
       setLinkedInvoiceNumber(d.linked_invoice_number || "");
@@ -486,6 +491,7 @@ function DocumentForm({ type }) {
           notes,
           causale,
           vettore,
+          ...(isFattura && paymentMethod ? { payment_method: paymentMethod } : {}),
           subtotal: normSubtotal,
           vatTotal: normVatTotal,
           total: normTotal,
@@ -780,6 +786,14 @@ function DocumentForm({ type }) {
                 <span>TOTALE</span>
                 <span>€{total.toFixed(2)}</span>
               </div>
+              {isFattura && paymentMethod && (
+                <div className="flex justify-end gap-8 text-xs text-gray-600 pt-1">
+                  <span>Metodo di Pagamento</span>
+                  <span className="font-semibold text-black">
+                    {paymentMethod === "contanti" ? "Contanti" : paymentMethod === "pos" ? "Carta / POS" : "Bonifico"}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
@@ -952,6 +966,42 @@ function DocumentForm({ type }) {
           </div>
         ) : (
           <CustomerPicker customer={customer} onChange={setCustomer} />
+        )}
+
+        {/* Metodo di Pagamento (solo Fattura Vendita) */}
+        {isFattura && (
+          <div className="pt-2 border-t border-border/60 space-y-1.5">
+            <Label className="text-xs font-semibold text-muted-foreground">Metodo di Pagamento (per resoconto incassi)</Label>
+            <div className="grid grid-cols-3 gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={paymentMethod === "contanti" ? "default" : "outline"}
+                onClick={() => setPaymentMethod("contanti")}
+                className={paymentMethod === "contanti" ? "rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-9 text-xs" : "rounded-xl h-9 text-xs font-semibold"}
+              >
+                <Banknote className="w-3.5 h-3.5 mr-1" /> Contanti
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={paymentMethod === "pos" ? "default" : "outline"}
+                onClick={() => setPaymentMethod("pos")}
+                className={paymentMethod === "pos" ? "rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold h-9 text-xs" : "rounded-xl h-9 text-xs font-semibold"}
+              >
+                <CreditCard className="w-3.5 h-3.5 mr-1" /> Carta / POS
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={paymentMethod === "bonifico" ? "default" : "outline"}
+                onClick={() => setPaymentMethod("bonifico")}
+                className={paymentMethod === "bonifico" ? "rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold h-9 text-xs" : "rounded-xl h-9 text-xs font-semibold"}
+              >
+                <Landmark className="w-3.5 h-3.5 mr-1" /> Bonifico
+              </Button>
+            </div>
+          </div>
         )}
 
         {/* Campi aggiuntivi DDT */}

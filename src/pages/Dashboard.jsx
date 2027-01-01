@@ -7,27 +7,42 @@ import NecBadge from "../components/NecBadge";
 import { format } from "date-fns";
 import { it } from "date-fns/locale";
 import StatCard from "../components/StatCard";
-import { computeRevenueMetrics, getSaleDiscount, isLowStock } from "../utils/salesMetrics";
+import {
+  computeFullRevenueMetrics,
+  extractContractPayments,
+  matchesDateParts,
+  getSaleDiscount,
+  isLowStock,
+} from "../utils/salesMetrics";
 
 export default function Dashboard() {
   const [articles, setArticles] = useState([]);
   const [sales, setSales] = useState([]);
   const [returns, setReturns] = useState([]);
+  const [invoices, setInvoices] = useState([]);
+  const [ddts, setDdts] = useState([]);
+  const [contracts, setContracts] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function load() {
       try {
-        const [arts, sls, rets, sups] = await Promise.all([
+        const [arts, sls, rets, invs, docs, conts, sups] = await Promise.all([
           base44.entities.Article.list("-updated_date", 5000),
           base44.entities.Sale.filter({ status: "closed" }, "-created_date", 5000),
           base44.entities.Return.list("-created_date", 5000),
+          base44.entities.Document.filter({ type: "fattura" }, "-created_date", 5000),
+          base44.entities.Document.filter({ type: "ddt" }, "-created_date", 5000),
+          base44.entities.Contract.list("-created_date", 5000),
           base44.entities.Supplier.list("-created_date", 5000)
         ]);
         setArticles(arts);
         setSales(sls);
         setReturns(rets);
+        setInvoices(invs);
+        setDdts(docs);
+        setContracts(conts);
         setSuppliers(sups);
       } catch (error) {
         console.error("Dashboard data load error:", error);
@@ -43,38 +58,25 @@ export default function Dashboard() {
   const lowStockCount = articles.filter((a) => isLowStock(a, 3)).length;
 
   const now = new Date();
-  const todayStr = now.toDateString();
-  const curMonth = now.getMonth();
-  const curYear = now.getFullYear();
+  const curDay = String(now.getDate());
+  const curMonth = String(now.getMonth() + 1);
+  const curYear = String(now.getFullYear());
 
-  const todaySales = sales.filter((s) => {
-    const d = new Date(s.closed_at || s.created_date);
-    return !isNaN(d.getTime()) && d.toDateString() === todayStr;
-  });
-  const todayReturns = returns.filter((r) => {
-    const d = new Date(r.returned_at || r.created_date);
-    return !isNaN(d.getTime()) && d.toDateString() === todayStr;
-  });
-  const monthSales = sales.filter((s) => {
-    const d = new Date(s.closed_at || s.created_date);
-    return !isNaN(d.getTime()) && d.getFullYear() === curYear && d.getMonth() === curMonth;
-  });
-  const monthReturns = returns.filter((r) => {
-    const d = new Date(r.returned_at || r.created_date);
-    return !isNaN(d.getTime()) && d.getFullYear() === curYear && d.getMonth() === curMonth;
-  });
-  const yearSales = sales.filter((s) => {
-    const d = new Date(s.closed_at || s.created_date);
-    return !isNaN(d.getTime()) && d.getFullYear() === curYear;
-  });
-  const yearReturns = returns.filter((r) => {
-    const d = new Date(r.returned_at || r.created_date);
-    return !isNaN(d.getTime()) && d.getFullYear() === curYear;
+  const allContractPayments = extractContractPayments(contracts);
+  const pendingDdtsAll = ddts.filter((d) => !d.invoice_issued && !d.receipt_issued);
+
+  const buildPeriod = (opts) => computeFullRevenueMetrics({
+    sales: sales.filter((s) => matchesDateParts(s.closed_at || s.created_date, opts)),
+    returns: returns.filter((r) => matchesDateParts(r.returned_at || r.created_date, opts)),
+    invoices: invoices.filter((inv) => matchesDateParts(inv.docDate || inv.created_date, opts)),
+    contractPayments: allContractPayments.filter((p) => matchesDateParts(p.date, opts)),
+    pendingDdts: pendingDdtsAll.filter((d) => matchesDateParts(d.docDate || d.created_date, opts)),
   });
 
-  const todayMetrics = computeRevenueMetrics(todaySales, todayReturns);
-  const monthMetrics = computeRevenueMetrics(monthSales, monthReturns);
-  const yearMetrics = computeRevenueMetrics(yearSales, yearReturns);
+  const todayFull = buildPeriod({ day: curDay, month: curMonth, year: curYear });
+  const monthFull = buildPeriod({ day: "", month: curMonth, year: curYear });
+  const yearFull = buildPeriod({ day: "", month: "all", year: curYear });
+  const todaySales = sales.filter((s) => matchesDateParts(s.closed_at || s.created_date, { day: curDay, month: curMonth, year: curYear }));
 
   if (loading) {
     return (
@@ -125,7 +127,7 @@ export default function Dashboard() {
           <div>
             <p className="text-xs text-muted-foreground uppercase tracking-wider font-medium">Incasso Reale Oggi</p>
             <p className="text-3xl font-extrabold mt-1 text-emerald-700 dark:text-emerald-400">
-              € {todayMetrics.netCollected.toFixed(2)}
+              € {todayFull.totalCollected.toFixed(2)}
             </p>
           </div>
           <Link to="/history" className="text-xs text-secondary font-semibold hover:underline">
@@ -134,36 +136,63 @@ export default function Dashboard() {
         </div>
 
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          <span>Lordo: <strong className="text-foreground">€ {todayMetrics.grossBeforeDiscount.toFixed(2)}</strong></span>
+          <span>Banco (Lordo): <strong className="text-foreground">€ {todayFull.pos.grossBeforeDiscount.toFixed(2)}</strong></span>
           <span className="text-rose-600 font-semibold">
-            Sconti oggi: −€ {todayMetrics.discountsTotal.toFixed(2)}
+            Sconti oggi: −€ {todayFull.pos.discountsTotal.toFixed(2)}
           </span>
-          {todayMetrics.returnsCount > 0 && (
+          {todayFull.pos.returnsCount > 0 && (
             <span className="text-orange-600 font-semibold">
-              Storni ({todayMetrics.returnsCount}): −€ {todayMetrics.returnsTotal.toFixed(2)}
+              Storni ({todayFull.pos.returnsCount}): −€ {todayFull.pos.returnsTotal.toFixed(2)}
             </span>
           )}
-          <span className="text-emerald-700 font-semibold">Contanti: € {todayMetrics.netCash.toFixed(2)}</span>
-          <span className="text-blue-700 font-semibold">POS: € {todayMetrics.netPos.toFixed(2)}</span>
-          {Math.abs(todayMetrics.netUnspecified) > 0.009 && (
-            <span className="text-amber-700 font-semibold">Non spec.: € {todayMetrics.netUnspecified.toFixed(2)}</span>
+          {todayFull.invoicesCount > 0 && (
+            <span className="text-purple-700 font-semibold">
+              Fatture ({todayFull.invoicesCount}): +€ {todayFull.invoicesTotal.toFixed(2)}
+            </span>
+          )}
+          {todayFull.contractsPaymentsCount > 0 && (
+            <span className="text-teal-700 font-semibold">
+              Contratti ({todayFull.contractsPaymentsCount}): +€ {todayFull.contractsTotal.toFixed(2)}
+            </span>
+          )}
+          <span className="text-emerald-700 font-semibold">Contanti: € {todayFull.totalCash.toFixed(2)}</span>
+          <span className="text-blue-700 font-semibold">POS: € {todayFull.totalPos.toFixed(2)}</span>
+          {Math.abs(todayFull.totalBonifico) > 0.009 && (
+            <span className="text-indigo-700 font-semibold">Bonifico: € {todayFull.totalBonifico.toFixed(2)}</span>
+          )}
+          {Math.abs(todayFull.totalUnspecified) > 0.009 && (
+            <span className="text-amber-700 font-semibold">Non spec.: € {todayFull.totalUnspecified.toFixed(2)}</span>
           )}
         </div>
 
         <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border text-xs">
-          <div className="bg-muted/40 rounded-lg p-2.5">
+          <div className="bg-muted/40 rounded-lg p-2.5 space-y-0.5">
             <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">
               Mese ({format(now, "MMMM", { locale: it })})
             </p>
-            <p className="font-extrabold text-sm text-foreground mt-0.5">€ {monthMetrics.netCollected.toFixed(2)}</p>
-            <p className="text-[11px] text-rose-600 font-medium">Sconti: −€ {monthMetrics.discountsTotal.toFixed(2)}</p>
+            <p className="font-extrabold text-sm text-foreground">€ {monthFull.totalCollected.toFixed(2)}</p>
+            <p className="text-[11px] text-rose-600 font-medium">Sconti: −€ {monthFull.pos.discountsTotal.toFixed(2)}</p>
+            {(monthFull.invoicesCount > 0 || monthFull.contractsPaymentsCount > 0) && (
+              <p className="text-[10px] text-muted-foreground">
+                {monthFull.invoicesCount > 0 ? `Fatt: €${monthFull.invoicesTotal.toFixed(2)}` : ""}
+                {monthFull.invoicesCount > 0 && monthFull.contractsPaymentsCount > 0 ? " · " : ""}
+                {monthFull.contractsPaymentsCount > 0 ? `Contr: €${monthFull.contractsTotal.toFixed(2)}` : ""}
+              </p>
+            )}
           </div>
-          <div className="bg-muted/40 rounded-lg p-2.5">
+          <div className="bg-muted/40 rounded-lg p-2.5 space-y-0.5">
             <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">
               Anno {curYear}
             </p>
-            <p className="font-extrabold text-sm text-foreground mt-0.5">€ {yearMetrics.netCollected.toFixed(2)}</p>
-            <p className="text-[11px] text-rose-600 font-medium">Sconti: −€ {yearMetrics.discountsTotal.toFixed(2)}</p>
+            <p className="font-extrabold text-sm text-foreground">€ {yearFull.totalCollected.toFixed(2)}</p>
+            <p className="text-[11px] text-rose-600 font-medium">Sconti: −€ {yearFull.pos.discountsTotal.toFixed(2)}</p>
+            {(yearFull.invoicesCount > 0 || yearFull.contractsPaymentsCount > 0) && (
+              <p className="text-[10px] text-muted-foreground">
+                {yearFull.invoicesCount > 0 ? `Fatt: €${yearFull.invoicesTotal.toFixed(2)}` : ""}
+                {yearFull.invoicesCount > 0 && yearFull.contractsPaymentsCount > 0 ? " · " : ""}
+                {yearFull.contractsPaymentsCount > 0 ? `Contr: €${yearFull.contractsTotal.toFixed(2)}` : ""}
+              </p>
+            )}
           </div>
         </div>
       </div>

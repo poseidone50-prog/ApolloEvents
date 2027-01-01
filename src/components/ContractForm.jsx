@@ -103,10 +103,10 @@ export default function ContractForm() {
   const addItem = () => setItems(prev => [...prev, { description: "", quantity: 1, unit_price: 0 }]);
   const removeItem = (idx) => setItems(prev => prev.filter((_, i) => i !== idx));
 
-  const addDeposit = () => setDeposits(prev => [...prev, { date: new Date().toISOString().slice(0, 10), amount: 0 }]);
+  const addDeposit = () => setDeposits(prev => [...prev, { date: new Date().toISOString().slice(0, 10), amount: 0, payment_method: "contanti" }]);
   const addBalance = () => {
     if (balance > 0) {
-      setDeposits(prev => [...prev, { date: new Date().toISOString().slice(0, 10), amount: balance }]);
+      setDeposits(prev => [...prev, { date: new Date().toISOString().slice(0, 10), amount: balance, payment_method: "contanti" }]);
     }
   };
   const updateDeposit = (idx, field, value) => {
@@ -576,16 +576,32 @@ export default function ContractForm() {
         ) : (
           <div className="space-y-2">
             {deposits.map((dep, idx) => (
-              <div key={idx} className="flex gap-3 items-end p-3 bg-emerald-50 dark:bg-emerald-950/20 rounded-xl border border-emerald-100 dark:border-emerald-900">
-                <div className="flex-1">
+              <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end p-3 bg-emerald-50 dark:bg-emerald-950/20 rounded-xl border border-emerald-100 dark:border-emerald-900">
+                <div className="sm:col-span-4">
                   <Label className="text-xs text-emerald-700 dark:text-emerald-400">Data Ricezione</Label>
                   <Input type="date" value={dep.date} onChange={e => updateDeposit(idx, "date", e.target.value)} className="rounded-lg bg-white/50 dark:bg-black/50" />
                 </div>
-                <div className="flex-1">
-                  <Label className="text-xs text-emerald-700 dark:text-emerald-400">Importo Versato (€)</Label>
+                <div className="sm:col-span-4">
+                  <Label className="text-xs text-emerald-700 dark:text-emerald-400">Metodo</Label>
+                  <Select value={dep.payment_method || "unspecified"} onValueChange={v => updateDeposit(idx, "payment_method", v === "unspecified" ? "" : v)}>
+                    <SelectTrigger className="rounded-lg bg-white/50 dark:bg-black/50 h-10 text-xs font-semibold">
+                      <SelectValue placeholder="Metodo..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="contanti">Contanti</SelectItem>
+                      <SelectItem value="pos">Carta / POS</SelectItem>
+                      <SelectItem value="bonifico">Bonifico</SelectItem>
+                      <SelectItem value="unspecified">Non specificato</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="sm:col-span-3">
+                  <Label className="text-xs text-emerald-700 dark:text-emerald-400">Importo (€)</Label>
                   <Input type="number" step="0.01" value={dep.amount === 0 ? "" : dep.amount} onChange={e => updateDeposit(idx, "amount", parseFloat(e.target.value) || 0)} className="rounded-lg bg-white/50 dark:bg-black/50 font-bold" />
                 </div>
-                <button type="button" onClick={() => removeDeposit(idx)} className="p-3 text-emerald-600/50 hover:text-destructive hover:bg-white/50 rounded-lg mb-0.5"><Trash2 className="w-4 h-4" /></button>
+                <div className="sm:col-span-1 flex justify-end">
+                  <button type="button" onClick={() => removeDeposit(idx)} className="p-2.5 text-emerald-600/60 hover:text-destructive hover:bg-white/50 rounded-lg"><Trash2 className="w-4 h-4" /></button>
+                </div>
               </div>
             ))}
             <div className="text-right text-emerald-600 font-bold text-sm pr-2">Totale acconti: €{paidTotal.toFixed(2)}</div>
